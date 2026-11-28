@@ -23,7 +23,8 @@ public struct ClaudeConsoleCredit: Equatable, Sendable {
     fileprivate let grants: [Grant]
 
     public func subscriptionGrant(at now: Date) -> Grant? {
-        grants.first { $0.expiresAt > now && ($0.grantedAt.map { $0 <= now } ?? true) }
+        let current = grants.filter { $0.expiresAt > now && ($0.grantedAt.map { $0 <= now } ?? true) }
+        return current.first { $0.remaining > 0 } ?? current.first
     }
 
     public func money(_ amount: Decimal) -> String {

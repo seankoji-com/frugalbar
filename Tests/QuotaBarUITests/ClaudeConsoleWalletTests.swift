@@ -60,8 +60,10 @@ struct ClaudeConsoleWalletTests {
         let full = WalletPresentation(snapshots: [], now: now, console: try readCredit(amount: 17840))
         let zero = WalletPresentation(snapshots: [], now: now, console: try readCredit(amount: 0, grant: false),
                                       consoleFailure: .offline)
+        let spent = WalletPresentation(snapshots: [], now: now, console: try readCredit(amount: 0, remaining: 0))
         #expect(zero.rows.map(\.figure) == ["$0.00"] && zero.rows.first?.tag == "last reading")
-        for (name, wallet) in [("console-wallet", full), ("console-wallet-stale-zero", zero)] {
+        for (name, wallet) in [("console-wallet", full), ("console-wallet-stale-zero", zero),
+                               ("console-wallet-spent", spent)] {
             let host = NSHostingView(rootView: WalletSection(presentation: wallet, now: now)
                 .padding(12).frame(width: PopoverRootView.popoverWidth).background(Theme.surface))
             host.appearance = NSAppearance(named: .darkAqua)

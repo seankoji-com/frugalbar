@@ -60,9 +60,7 @@ struct ClaudeConsoleCreditTests {
             ]}
             """)
         #expect(response.balance == Decimal(string: "159.50"))
-        let exhausted = try #require(response.subscriptionGrant(at: Self.now))
-        #expect(exhausted.remaining == 0 && exhausted.original == 200)
-        let first = try #require(response.subscriptionGrant(at: exhausted.expiresAt))
+        let first = try #require(response.subscriptionGrant(at: Self.now))
         #expect(first.remaining == Decimal(string: "109.50") && first.original == 200)
         let next = try #require(response.subscriptionGrant(at: first.expiresAt))
         #expect(next.remaining == 50 && next.original == 75)

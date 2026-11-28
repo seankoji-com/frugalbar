@@ -544,13 +544,10 @@ entries only, never Subscriptions rows (owner, 24 Nov 2026). The Wallet
 (`WalletPresentation`) is a flat list, one line per credit with no group
 headers and no subtitle (owner, 24 Nov 2026), and its section header carries no
 note (owner, 26 Nov 2026: "credits and balances · never in rankings" was cut,
-the section title says enough). A row's title names the provider, and the
-account when the reading carries a named one ("ChatGPT API", "ChatGPT bonus",
-"Claude · Primary", "Claude Fable · Primary"). The Console is where Claude's
-monthly credit is read, not a second service, so it is not in the title; a
-model ticket is named for its model ("Claude Fable") rather than "Claude Fable
-reset ticket", because the gold ticket glyph already says what it is and the
-reset has a line of its own. A carried-over reading wears a small LAST READING
+the section title says enough). The provider icon identifies the short
+"API Credit", "Bonus Credit" and "Fable reset" titles. Their spoken labels
+include the provider and account where available. Add an account suffix to
+short titles that collide beside the same icon. A carried-over reading wears a small LAST READING
 tag; a figure the user typed carries no CONFIGURED tag any more (owner, 26 Nov
 2026) — that line is only ever drawn for a typed figure, so the tag
 distinguished it from nothing, and the tooltip still says so. The figure is the amount alone (owner, 26 Nov 2026): the
