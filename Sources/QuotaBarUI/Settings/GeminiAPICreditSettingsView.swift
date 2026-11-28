@@ -23,6 +23,7 @@ struct GeminiAPICreditSettingsView: View {
     @State private var balanceText = ""
     @State private var monthlyText = ""
     @State private var capText = ""
+    @State private var spendText = ""
     @State private var loaded = false
     @State private var saved = false
     @State private var configured = false
@@ -36,6 +37,8 @@ struct GeminiAPICreditSettingsView: View {
             TextField("Monthly Developer Program credit", text: $monthlyText)
                 .textFieldStyle(.roundedBorder)
             TextField("Monthly spend cap", text: $capText)
+                .textFieldStyle(.roundedBorder)
+            TextField("Spent this month (optional)", text: $spendText)
                 .textFieldStyle(.roundedBorder)
 
             switch draft.problem {
@@ -63,6 +66,9 @@ struct GeminiAPICreditSettingsView: View {
                 }
             }
 
+            Text("Enter what AI Studio shows spent this month: once it reaches the cap the line draws red. It is ignored after the month turns, so update it when you save.")
+                .font(.caption)
+                .foregroundStyle(Theme.systemSecondaryText)
             Text("""
                  Google publishes the AI Studio Prepay balance only in its \
                  Billing tab, and no documented Gemini API endpoint returns an \
@@ -104,6 +110,7 @@ struct GeminiAPICreditSettingsView: View {
         .onChange(of: balanceText) { saved = false }
         .onChange(of: monthlyText) { saved = false }
         .onChange(of: capText) { saved = false }
+        .onChange(of: spendText) { saved = false }
     }
 
     enum DraftProblem: Equatable {
@@ -138,13 +145,15 @@ struct GeminiAPICreditSettingsView: View {
         let balance = GeminiAPICredit.amount(from: balanceText)
         let monthly = GeminiAPICredit.amount(from: monthlyText)
         let cap = GeminiAPICredit.amount(from: capText)
-        guard balance != .invalid, monthly != .invalid, cap != .invalid
+        let spend = GeminiAPICredit.amount(from: spendText)
+        guard balance != .invalid, monthly != .invalid, cap != .invalid, spend != .invalid
         else { return (nil, .invalid) }
         let credit = GeminiAPICredit(
             currencyCode: currencyCode,
             prepaidBalance: balance.decimal,
             monthlyCredit: monthly.decimal,
             monthlySpendCap: cap.decimal,
+            monthlySpend: spend.decimal,
             configuredAt: Date())
         return (credit, Self.problem(credit: credit, balance: balance,
                                      monthly: monthly, cap: cap,
@@ -163,6 +172,7 @@ struct GeminiAPICreditSettingsView: View {
         balanceText = text(stored.prepaidBalance)
         monthlyText = text(stored.monthlyCredit)
         capText = text(stored.monthlySpendCap)
+        spendText = text(stored.monthlySpend)
         configured = true
         saved = false
     }
@@ -192,6 +202,7 @@ struct GeminiAPICreditSettingsView: View {
         balanceText = ""
         monthlyText = ""
         capText = ""
+        spendText = ""
         configured = false
         saved = true
         onSaved()

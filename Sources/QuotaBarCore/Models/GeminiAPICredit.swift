@@ -53,6 +53,12 @@ public struct GeminiAPICredit: Codable, Equatable, Sendable {
     /// fraction: the usage that would give one meaning was not measured.
     public let monthlySpendCap: Decimal?
 
+    /// What the account holder says has been spent against the cap this
+    /// month (from AI Studio's spend page). Typed, never measured, and only
+    /// meaningful in the calendar month it was saved: the presentation
+    /// ignores it once the month has turned.
+    public let monthlySpend: Decimal?
+
     /// When the user saved these figures. The row states it because a
     /// configured balance ages without any poll saying so — and a figure with
     /// no date would read as current forever.
@@ -69,6 +75,7 @@ public struct GeminiAPICredit: Codable, Equatable, Sendable {
         prepaidBalance: Decimal? = nil,
         monthlyCredit: Decimal? = nil,
         monthlySpendCap: Decimal? = nil,
+        monthlySpend: Decimal? = nil,
         configuredAt: Date
     ) {
         let code = currencyCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -81,6 +88,7 @@ public struct GeminiAPICredit: Codable, Equatable, Sendable {
         guard Self.valid(prepaidBalance, allowsNegative: true),
               Self.valid(monthlyCredit, allowsNegative: false),
               Self.valid(monthlySpendCap, allowsNegative: false),
+              Self.valid(monthlySpend, allowsNegative: false),
               monthlySpendCap.map({ $0 > 0 }) ?? true else { return nil }
         guard prepaidBalance != nil || monthlyCredit != nil || monthlySpendCap != nil
         else { return nil }
@@ -89,6 +97,7 @@ public struct GeminiAPICredit: Codable, Equatable, Sendable {
         self.prepaidBalance = prepaidBalance
         self.monthlyCredit = monthlyCredit
         self.monthlySpendCap = monthlySpendCap
+        self.monthlySpend = monthlySpend
         self.configuredAt = configuredAt
     }
 
@@ -138,7 +147,7 @@ public struct GeminiAPICredit: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case currencyCode, prepaidBalance, monthlyCredit, monthlySpendCap, configuredAt
+        case currencyCode, prepaidBalance, monthlyCredit, monthlySpendCap, monthlySpend, configuredAt
     }
 
     /// Validated on decode too: a stored blob is not proof the figures were
@@ -150,10 +159,11 @@ public struct GeminiAPICredit: Codable, Equatable, Sendable {
         let balance = try container.decodeIfPresent(Decimal.self, forKey: .prepaidBalance)
         let monthly = try container.decodeIfPresent(Decimal.self, forKey: .monthlyCredit)
         let cap = try container.decodeIfPresent(Decimal.self, forKey: .monthlySpendCap)
+        let spend = try container.decodeIfPresent(Decimal.self, forKey: .monthlySpend)
         let at = try container.decode(Date.self, forKey: .configuredAt)
         guard let credit = Self(currencyCode: code, prepaidBalance: balance,
                                 monthlyCredit: monthly, monthlySpendCap: cap,
-                                configuredAt: at) else {
+                                monthlySpend: spend, configuredAt: at) else {
             throw DecodingError.dataCorruptedError(
                 forKey: .currencyCode, in: container,
                 debugDescription: "Invalid configured Gemini API credit")

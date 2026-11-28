@@ -528,6 +528,9 @@ public struct ClaudeOAuthUsageResponse: Decodable, Sendable, Equatable {
     }
 
     public let fiveHour: Window?
+    /// An explicit null means there is no active five-hour session window.
+    /// An omitted or malformed window supplies no such evidence.
+    public let fiveHourInactive: Bool
     public let sevenDay: Window?
     /// Model-scoped weekly windows. Only some plans report them, and they
     /// arrive as `null` otherwise.
@@ -561,6 +564,7 @@ public struct ClaudeOAuthUsageResponse: Decodable, Sendable, Equatable {
         promoCredit: PromoCredit? = nil
     ) {
         self.fiveHour = fiveHour
+        self.fiveHourInactive = false
         self.sevenDay = sevenDay
         self.sevenDayOpus = sevenDayOpus
         self.sevenDaySonnet = sevenDaySonnet
@@ -578,6 +582,7 @@ public struct ClaudeOAuthUsageResponse: Decodable, Sendable, Equatable {
         // discard the others. `makeSnapshot` reports a bad response only when
         // neither primary window is usable.
         fiveHour = try? container.decodeIfPresent(Window.self, forKey: .fiveHour)
+        fiveHourInactive = (try? container.decodeNil(forKey: .fiveHour)) == true
         sevenDay = try? container.decodeIfPresent(Window.self, forKey: .sevenDay)
         sevenDayOpus = try? container.decodeIfPresent(Window.self, forKey: .sevenDayOpus)
         sevenDaySonnet = try? container.decodeIfPresent(Window.self, forKey: .sevenDaySonnet)

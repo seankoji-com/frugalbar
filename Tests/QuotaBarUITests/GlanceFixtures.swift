@@ -52,6 +52,13 @@ enum GlanceFixtures {
         return snap
     }
 
+    static var claudeWithInactiveFiveHourWindow: QuotaSnapshot {
+        var snap = claude(primary, [bar("WK", 0, resetsInHours: 168, windowHours: 168)])
+        snap.claudeFiveHourInactive = true
+        snap.scopedBars = [bar("Fable", 0, resetsInHours: 168, windowHours: 168)]
+        return snap
+    }
+
     /// Synthetic credit and balance entries used by the same renders.
     static var batchWithWallet: [QuotaSnapshot] {
         var all = batch

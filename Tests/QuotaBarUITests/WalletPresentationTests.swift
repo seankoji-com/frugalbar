@@ -16,7 +16,7 @@ struct WalletPresentationTests {
     @Test("one line per credit, each naming its provider and any named account, with no group headers")
     func singleLines() {
         #expect(wallet.rows.map(\.title) == [
-            "Claude · Primary", "Gemini API cap · Account 1", "ChatGPT bonus", "ChatGPT API",
+            "Claude API grant · Primary", "Gemini API cap · Account 1", "ChatGPT bonus", "ChatGPT API",
             "OpenRouter", "DeepSeek",
         ])
     }
@@ -29,7 +29,31 @@ struct WalletPresentationTests {
         // survive where the number can be read in full.
         #expect(bonus.spoken.contains("60,085 credits left"))
         let api = try #require(wallet.rows.first { $0.title == "ChatGPT API" })
-        #expect(api.figure == "$100.00" && api.figureRole == "grant")
+        #expect(api.figure == "$4.00 left" && api.figureRole == "left")
+    }
+
+    @Test("a billing connection with no grant is visible without a made-up balance")
+    func noCurrentOpenAIMonthlyGrant() throws {
+        var snapshot = try #require(F.batchWithWallet.first { $0.vendorId == .openai })
+        snapshot.apiCredits = []
+        snapshot.openAIMonthlyCredit = nil
+        snapshot.openAIMonthlyCreditStatus = .noCurrentGrant
+        let glance = GlancePresentation(snapshots: [snapshot], now: now)
+        let row = try #require(WalletPresentation(snapshots: glance.walletSnapshots, now: now)
+            .rows.first { $0.title == "ChatGPT API" })
+        #expect(row.figure == "No current monthly grant")
+        #expect(row.meter == nil)
+    }
+
+    @Test("an exhausted current monthly grant shows the measured zero")
+    func exhaustedOpenAIMonthlyGrant() throws {
+        var snapshot = try #require(F.batchWithWallet.first { $0.vendorId == .openai })
+        snapshot.openAIMonthlyCredit = OpenAIMonthlyCredit(grantUSD: 100, remainingUSD: 0,
+            periodStart: nil, periodEnd: now.addingTimeInterval(86_400), measuredAt: now)
+        let row = try #require(WalletPresentation(snapshots: [snapshot], now: now)
+            .rows.first { $0.title == "ChatGPT API" })
+        #expect(row.figure == "$0.00 left")
+        #expect(row.tone == .exhausted)
     }
 
     @Test("a credit with an expiry draws a provider-style bar; the even-use tick only where its period is published")
@@ -82,13 +106,14 @@ struct WalletPresentationTests {
 
     @Test("a time-only credit draws an elapsed-month meter, never a spend bar")
     func elapsedMeters() throws {
-        for title in ["Claude · Primary", "Gemini API cap · Account 1"] {
+        for title in ["Claude API grant · Primary", "Gemini API cap · Account 1"] {
             let row = try #require(wallet.rows.first { $0.title == title })
-            guard case .elapsed(let fraction, let countdown, let resetsAt, let windowLength)? = row.meter else {
+            guard case .elapsed(let fraction, let countdown, let resetsAt, let windowLength, let caption)? = row.meter else {
                 Issue.record("\(title) has no elapsed meter"); continue
             }
             #expect(fraction > 0 && fraction < 1)
             #expect(countdown != nil)
+            if row.vendor == .claude { #expect(caption?.hasSuffix("% elapsed") == true) }
             // The cycle travels with the share, or the bar has no tick: a
             // position with nothing behind it is exactly what `evenPace` refuses.
             #expect(resetsAt != nil && (windowLength ?? 0) > 0)
@@ -135,7 +160,9 @@ struct WalletPresentationTests {
 
     @Test("a named account is in the title; a vendor's single account is not named")
     func accountInTitle() throws {
-        #expect(wallet.rows.contains { $0.title == "Claude · Primary" })
+        let grant = try #require(wallet.rows.first { $0.title == "Claude API grant · Primary" })
+        #expect(grant.figure == "$200.00" && grant.figureRole == "grant")
+        #expect(grant.spoken.contains("remaining API credit unavailable"))
         let chatGPT = wallet.rows.filter { $0.vendor == .openai }
         #expect(!chatGPT.isEmpty)
         #expect(chatGPT.allSatisfy { !$0.title.contains("·") })
@@ -255,7 +282,7 @@ struct WalletPresentationTests {
             #expect(source.vendorId == row.vendor, "\(row.title)")
         }
         // The Console credit opens its Claude account's inspector.
-        let console = try #require(rows.first { $0.title == "Claude · Primary" })
+        let console = try #require(rows.first { $0.title == "Claude API grant · Primary" })
         #expect(snapshots.first { $0.id == console.snapshotID }?.claudeAccount?.id == F.primary.id)
     }
 
@@ -274,7 +301,7 @@ struct WalletPresentationTests {
         snapshots[claude].staleReading = StaleReading(reason: .offline, at: now)
         var t = tags(snapshots)
         #expect(t["ChatGPT API"] == .some(nil))
-        #expect(t["Claude · Primary"] == .some(nil))
+        #expect(t["Claude API grant · Primary"] == .some(nil))
         // The bonus credit rides the quota poll, so it is stale with it.
         #expect(t["ChatGPT bonus"] == .some("last reading"))
 
@@ -285,7 +312,7 @@ struct WalletPresentationTests {
         snapshots[claude].monthlyAPICredit?.refreshFailed = true
         t = tags(snapshots)
         #expect(t["ChatGPT API"] == .some("last reading"))
-        #expect(t["Claude · Primary"] == .some("last reading"))
+        #expect(t["Claude API grant · Primary"] == .some("last reading"))
         #expect(t["ChatGPT bonus"] == .some(nil))
     }
 }

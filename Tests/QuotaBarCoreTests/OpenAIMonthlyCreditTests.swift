@@ -237,6 +237,27 @@ struct OpenAIMonthlyCreditTests {
         state.observe(payload: #"{"object":"credit_summary","total_available":0}"#,
                       now: now.addingTimeInterval(20))
         #expect(state.credit == nil)
+        #expect(state.status == .noCurrentGrant)
+    }
+
+    @Test("the billing connection distinguishes no matching grant, a failed read, and a published zero")
+    func connectionStatus() {
+        var state = OpenAIMonthlyCreditSessionState()
+        #expect(state.status == .awaitingBilling)
+        state.observe(payload: String(decoding: summary(""), as: UTF8.self), now: now)
+        #expect(state.status == .noCurrentGrant)
+        #expect(state.credit == nil)
+        state.completeRead(payload: nil, now: now)
+        #expect(state.status == .readFailed)
+        let exhausted = monthly.replacingOccurrences(of: "12.34", with: "200")
+        state.observe(payload: String(decoding: summary(exhausted), as: UTF8.self), now: now)
+        #expect(state.status == nil)
+        #expect(state.credit?.remainingUSD == 0)
+        state.expireCredit(now: date("2026-11-19T00:25:31Z"))
+        #expect(state.credit == nil)
+        #expect(state.status == .noCurrentGrant)
+        state.reset()
+        #expect(state.status == .awaitingBilling)
     }
 
     @Test("a failed subscription lookup keeps the last cycle end and grant")

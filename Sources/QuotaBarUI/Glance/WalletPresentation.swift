@@ -30,7 +30,7 @@ struct WalletPresentation: Equatable, Sendable {
         /// `windowLength` are the cycle the share was measured in, so the bar
         /// can place its even-use mark (`DualBarMetrics.evenPace` needs both).
         case elapsed(fraction: Double, countdown: String?,
-                     resetsAt: Date?, windowLength: TimeInterval?)
+                     resetsAt: Date?, windowLength: TimeInterval?, caption: String? = nil)
     }
 
     struct Row: Equatable, Sendable, Identifiable {
@@ -128,6 +128,9 @@ struct WalletPresentation: Equatable, Sendable {
                     tag: staleTag, figure: e.figure, spoken: e.spoken(stale: staleTag != nil)))
             }
             if let promo = p.monthlyPromo {
+                let remaining = snapshot.openAIMonthlyCredit.map {
+                    "\(MoneyText.format($0.remainingUSD, code: "USD")) left"
+                }
                 rows.append(Row(
                     id: snapshot.id + "#promo", vendor: snapshot.vendorId,
                     title: titled("\(provider) \(promo.title.lowercased().hasPrefix("api") ? "API" : promo.title.lowercased())"),
@@ -135,30 +138,30 @@ struct WalletPresentation: Equatable, Sendable {
                     // billing read, so a quota outage does not stale it and a
                     // failed billing read does even when quota is fresh.
                     tag: promo.isStale ? "last reading" : nil,
-                    // No "/mo" (owner, 26 Nov 2026): the meter under it is the
-                    // billing month and the spoken label still says monthly.
-                    figure: promo.amountText,
-                    figureRole: promo.amountText == nil ? nil : "grant",
+                    figure: remaining ?? promo.amountText,
+                    figureRole: remaining != nil ? "left" : promo.amountText.map { _ in "grant" },
                     tone: promo.isExhausted ? .exhausted : .normal,
                     // The promo's own bar metrics: its period, so its tick.
                     meter: promo.fraction == nil ? nil : .credit(promo.barMetrics),
                     spoken: promo.spoken))
+            } else if let status = snapshot.openAIMonthlyCreditStatus {
+                rows.append(Row(
+                    id: snapshot.id + "#promo", vendor: snapshot.vendorId,
+                    title: titled("ChatGPT API"), figure: status.label, tone: .unknown,
+                    spoken: "ChatGPT API, \(status.label). \(status.detail)"))
             }
             if let credit = p.monthlyCredit {
                 rows.append(Row(
-                    // "Claude · Primary", not "Claude Console · Primary": the
-                    // Console is where the figure is read, not a second service
-                    // (owner, 26 Nov 2026).
-                    id: snapshot.id + "#console", vendor: snapshot.vendorId, title: titled(provider),
-                    // Read by the Console billing session, not the quota
-                    // poll: only its own failed read makes it stale.
+                    id: snapshot.id + "#console", vendor: snapshot.vendorId,
+                    title: titled("\(provider) \(credit.title)"),
+                    // The grant has its own billing read and freshness.
                     tag: credit.isStale ? "last reading" : nil,
                     figure: credit.amountText,
-                    figureRole: "credit",
-                    // Time through the billing month, not spend (no spend is published).
+                    figureRole: "grant",
                     meter: credit.fraction.map {
                         .elapsed(fraction: $0, countdown: credit.countdown,
-                                 resetsAt: credit.periodEnd, windowLength: credit.periodLength)
+                                 resetsAt: credit.periodEnd, windowLength: credit.periodLength,
+                                 caption: credit.percentText.map { "\($0) elapsed" })
                     },
                     spoken: credit.spoken))
             }
@@ -211,7 +214,11 @@ struct WalletPresentation: Equatable, Sendable {
                     title: snapshot.antigravityAccount.map { "Gemini API cap · \($0.name)" } ?? "Gemini API cap",
                     figure: b.amountText,
                     figureRole: "cap",
-                    meter: .elapsed(fraction: b.fraction, countdown: b.countdown,
+                    tone: b.isExhausted ? .exhausted : .normal,
+                    meter: b.isExhausted
+                        ? .credit(DualBarMetrics(primaryFraction: 1, label: "MO",
+                                                 resetsAt: b.periodEnd, windowLength: b.periodLength))
+                        : .elapsed(fraction: b.fraction, countdown: b.countdown,
                                     resetsAt: b.periodEnd, windowLength: b.periodLength),
                     spoken: credit.spoken))
             }

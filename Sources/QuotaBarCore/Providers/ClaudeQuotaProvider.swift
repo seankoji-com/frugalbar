@@ -436,6 +436,7 @@ public final class ClaudeQuotaProvider: QuotaProvider, Sendable {
         } ?? []
         snapshot.apiCredits = Self.apiCredits(from: usage)
         snapshot.scopedBars = scoped
+        snapshot.claudeFiveHourInactive = usage.fiveHourInactive
         return snapshot
     }
 

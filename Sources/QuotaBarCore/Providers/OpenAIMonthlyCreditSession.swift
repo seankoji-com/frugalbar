@@ -1,5 +1,26 @@
 import Foundation
+import Observation
 import WebKit
+
+public enum OpenAIMonthlyCreditStatus: Sendable, Equatable {
+    case awaitingBilling, noCurrentGrant, readFailed
+
+    public var label: String {
+        switch self {
+        case .awaitingBilling: "Waiting for billing"
+        case .noCurrentGrant: "No current monthly grant"
+        case .readFailed: "Billing read failed"
+        }
+    }
+
+    public var detail: String {
+        switch self {
+        case .awaitingBilling: "Sign in and open Credit grants for the organisation that receives the monthly API benefit."
+        case .noCurrentGrant: "No current monthly API grant matched the selected billing organisation. Check the organisation in Credit grants."
+        case .readFailed: "Open the billing connection and reload Credit grants to check the sign-in."
+        }
+    }
+}
 
 /// What one billing-session pass produced. `didRead` separates a valid reading
 /// that found no current grant (clear the row) from a pass that never observed
@@ -7,10 +28,12 @@ import WebKit
 public struct OpenAIMonthlyCreditRead: Sendable, Equatable {
     public let credit: OpenAIMonthlyCredit?
     public let didRead: Bool
+    public let status: OpenAIMonthlyCreditStatus?
 
-    public init(credit: OpenAIMonthlyCredit?, didRead: Bool) {
+    public init(credit: OpenAIMonthlyCredit?, didRead: Bool, status: OpenAIMonthlyCreditStatus? = nil) {
         self.credit = credit
         self.didRead = didRead
+        self.status = status
     }
 }
 
@@ -20,6 +43,7 @@ public struct OpenAIMonthlyCreditRead: Sendable, Equatable {
 /// most every five minutes. It never reads headers, cookies or a session
 /// token, and it never writes anything to the account.
 @MainActor
+@Observable
 public final class OpenAIMonthlyCreditSession: NSObject, WKScriptMessageHandler {
     public static let shared = OpenAIMonthlyCreditSession()
     private static let preferenceKey = "openai.monthlyCredit.webSessionEnabled"
@@ -31,6 +55,12 @@ public final class OpenAIMonthlyCreditSession: NSObject, WKScriptMessageHandler 
     private var pendingCompletion: (@MainActor @Sendable (String?) -> Void)?
     public var connectionGeneration: String? { isEnabled ? state.generation.uuidString : nil }
     public var isEnabled: Bool { CredentialStore.preferences.bool(forKey: Self.preferenceKey) }
+    public var credit: OpenAIMonthlyCredit? { state.credit }
+    public var status: OpenAIMonthlyCreditStatus? { state.status }
+
+    private func reading(didRead: Bool) -> OpenAIMonthlyCreditRead {
+        OpenAIMonthlyCreditRead(credit: credit, didRead: didRead, status: status)
+    }
 
     private override init() {
         super.init()
@@ -92,30 +122,31 @@ public final class OpenAIMonthlyCreditSession: NSObject, WKScriptMessageHandler 
             return OpenAIMonthlyCreditRead(credit: nil, didRead: false)
         }
         state.setExpectedPeriodEnd(expectedPeriodEnd)
+        state.expireCredit(now: now)
         // A page observation is a reading with its own time. Reuse it for the
         // same five minutes the platform connection uses, so a 120 s quota
         // loop does not reload a billing page every cycle.
         if let attemptedAt = state.attemptedAt, now.timeIntervalSince(attemptedAt) < 300 {
-            return OpenAIMonthlyCreditRead(credit: state.credit, didRead: state.hasObserved)
+            return reading(didRead: state.hasObserved)
         }
         guard pendingRead == nil else {
-            return OpenAIMonthlyCreditRead(credit: state.credit, didRead: state.hasObserved)
+            return reading(didRead: state.hasObserved)
         }
         // The first observation is the page's own request. Never reload over a
         // sign-in the user is still completing; only a page that has already
         // answered once is refreshed on a schedule.
         guard state.hasObserved else {
             if webView.url == nil { loadBillingPage() }
-            return OpenAIMonthlyCreditRead(credit: state.credit, didRead: false)
+            return reading(didRead: false)
         }
         if webView.url == nil {
             loadBillingPage()
-            return OpenAIMonthlyCreditRead(credit: state.credit, didRead: true)
+            return reading(didRead: true)
         }
         // Never reload over a sign-in the user is completing on another host.
         guard webView.url?.scheme == "https", webView.url?.host == "platform.openai.com" else {
             state.markRefreshFailed()
-            return OpenAIMonthlyCreditRead(credit: state.credit, didRead: true)
+            return reading(didRead: true)
         }
         let generation = state.generation
         let evaluation = ClaudeMonthlyCreditEvaluation()
@@ -134,7 +165,7 @@ public final class OpenAIMonthlyCreditSession: NSObject, WKScriptMessageHandler 
         guard state.generation == generation else {
             return OpenAIMonthlyCreditRead(credit: nil, didRead: false)
         }
-        return OpenAIMonthlyCreditRead(credit: state.credit, didRead: didRead)
+        return reading(didRead: didRead)
     }
 
     public func userContentController(_ userContentController: WKUserContentController,
@@ -163,9 +194,11 @@ public final class OpenAIMonthlyCreditSession: NSObject, WKScriptMessageHandler 
       };
       const project = (p) => {
         if (!p || typeof p !== 'object') return null;
-        const grants = p.grants && Array.isArray(p.grants.data) ? p.grants.data
-          : Array.isArray(p.grants) ? p.grants : [];
-        if (p.object !== 'credit_summary' && grants.length === 0) return null;
+        const list = (summary) => Array.isArray(summary?.grants) ? summary.grants
+          : Array.isArray(summary?.grants?.data) ? summary.grants.data
+          : summary?.object === 'credit_summary' && summary.grants == null ? [] : null;
+        const grants = list(p) ?? list(p.credit_summary) ?? list(p.data) ?? list(p.summary);
+        if (!grants) return null;
         const keep = (g) => ({
           grant_amount: g.grant_amount ?? g.amount ?? g.granted_amount,
           used_amount: g.used_amount ?? g.used,
@@ -177,13 +210,17 @@ public final class OpenAIMonthlyCreditSession: NSObject, WKScriptMessageHandler 
         });
         return JSON.stringify({grants: (grants || []).map(keep)});
       };
-      const looksLikeCredit = (url) => /credit/i.test(url) && /billing|grant/i.test(url);
+      const looksLikeCredit = (url) => {
+        const parsed = new URL(url, location.href);
+        return (parsed.origin === 'https://platform.openai.com' || parsed.origin === 'https://api.openai.com')
+          && /credit/i.test(parsed.pathname) && /billing|grant/i.test(parsed.pathname);
+      };
       const originalFetch = window.fetch;
       window.fetch = async function(...args) {
         const response = await originalFetch.apply(this, args);
         try {
           const url = response.url || (args[0] && args[0].url) || String(args[0] || '');
-          if (looksLikeCredit(url)) {
+          if (response.ok && looksLikeCredit(url)) {
             const type = response.headers.get('content-type') || '';
             if (type.includes('json')) {
               const payload = project(await response.clone().json());
@@ -198,7 +235,7 @@ public final class OpenAIMonthlyCreditSession: NSObject, WKScriptMessageHandler 
         this.addEventListener('load', () => {
           try {
             const responseURL = this.responseURL || String(url);
-            if (!looksLikeCredit(responseURL)) return;
+            if (this.status < 200 || this.status >= 300 || !looksLikeCredit(responseURL)) return;
             const type = this.getResponseHeader('content-type') || '';
             if (!type.includes('json')) return;
             const payload = project(JSON.parse(this.responseText));
@@ -220,6 +257,13 @@ struct OpenAIMonthlyCreditSessionState {
     var hasObserved = false
     var expectedPeriodEnd: Date?
     var lastPayload: String?
+    private var didFail = false
+
+    var status: OpenAIMonthlyCreditStatus? {
+        guard credit == nil else { return nil }
+        if didFail { return .readFailed }
+        return hasObserved ? .noCurrentGrant : .awaitingBilling
+    }
 
     mutating func reset() { self = Self() }
 
@@ -230,7 +274,12 @@ struct OpenAIMonthlyCreditSessionState {
     }
 
     mutating func markRefreshFailed() {
+        didFail = true
         credit?.refreshFailed = true
+    }
+
+    mutating func expireCredit(now: Date) {
+        if let end = credit?.periodEnd, end <= now { credit = nil }
     }
 
     /// The subscription cycle end arrives shortly after the page's first
@@ -274,6 +323,7 @@ struct OpenAIMonthlyCreditSessionState {
             // vendor no longer publishes.
             credit = try OpenAIMonthlyCredit.decode(data, now: now,
                 expectedPeriodEnd: expectedPeriodEnd)
+            didFail = false
         } catch {
             markRefreshFailed()
         }

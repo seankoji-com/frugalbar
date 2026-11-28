@@ -190,12 +190,9 @@ private struct WalletFigureWidthKey: PreferenceKey {
 }
 
 /// A Wallet line's meter, in the provider rows' anatomy: the bar, then one
-/// caption line under it. All four kinds share that anatomy (owner, 26 Nov
-/// 2026): the same informational blue, the same "MO 14%" label with no "used"
-/// suffix, the same even-use tick, and the line's figure between the percentage
-/// and the countdown. A credit's bar is `UsageBar`; a time-only meter is built
-/// from the elapsed share of the calendar month, where even use *is* the
-/// elapsed share.
+/// caption line under it. The figure sits between the percentage and the
+/// countdown. A credit's bar shows the used share. A time-only meter shows
+/// elapsed billing time.
 ///
 /// The figure sits on the caption row in that caption's size: with the figure
 /// column vacated the bar runs to the card's edge, so a 180pt track shows the
@@ -232,7 +229,7 @@ private struct WalletMeterCell: View {
                             reset: reset, color: meterColor, size: 10)
                 }
             }
-        case .elapsed(let fraction, let countdown, let resetsAt, let windowLength):
+        case .elapsed(let fraction, let countdown, let resetsAt, let windowLength, let label):
             let elapsed = min(max(fraction, 0), 1)
             // No spend was published for a time-only meter, so it carries no
             // fill — an empty tinted track would read as "nothing used". What is
@@ -246,7 +243,7 @@ private struct WalletMeterCell: View {
             VStack(alignment: .leading, spacing: 3) {
                 UsageBar(window: GlancePresentation.window(for: monthly, now: now),
                          height: trackHeight, fill: meterColor)
-                caption("MO \(Int((elapsed * 100).rounded()))%",
+                caption(label ?? "MO \(Int((elapsed * 100).rounded()))%",
                         reset: countdown, color: meterColor, size: 9.5)
             }
         }

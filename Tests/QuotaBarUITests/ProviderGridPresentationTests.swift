@@ -73,6 +73,37 @@ struct ProviderGridPresentationTests {
         #expect(mixed.summary(for: .fiveHour) == .average(remaining: 0, reported: 3, count: 5))
     }
 
+    @Test("an inactive Claude five-hour window is available without adding a measured window")
+    func inactiveClaudeFiveHourCoverage() throws {
+        let primary = Fixtures.claudeWithInactiveFiveHourWindow
+        let secondary = Fixtures.claude(Fixtures.secondary, [
+            Fixtures.bar("5H", 1, resetsInHours: 3, windowHours: 5),
+            Fixtures.bar("WK", 0.55, resetsInHours: 120, windowHours: 168),
+        ])
+        let agy = Fixtures.agy(.antigravityClaude, Fixtures.burner, [
+            Fixtures.bar("WK", 1, resetsInHours: 96, windowHours: 168),
+        ])
+        let group = try #require(presentation([primary, secondary, agy]).groups.first)
+        let pool = try #require(group.pools.first)
+        #expect(group.coverage(for: .fiveHour) == [true, false, false])
+        #expect(pool.windows[.fiveHour] == nil)
+        #expect(pool.spanningColumn == .weekly)
+        #expect(pool.extraBars.map(\.label) == ["Fable"])
+        #expect(group.summary(for: .fiveHour) == .average(remaining: 0, reported: 1, count: 3))
+        #expect(group.inactiveWindowAvailability(for: .fiveHour).contains("1 pool available"))
+
+        var unverified = primary
+        unverified.claudeFiveHourInactive = false
+        var stale = primary
+        stale.staleReading = .init(reason: .offline, at: now)
+        var spent = primary
+        spent.row1 = Fixtures.bar("WK", 1, resetsInHours: 168, windowHours: 168)
+        for unavailable in [unverified, stale, spent] {
+            let group = try #require(presentation([unavailable, secondary]).groups.first)
+            #expect(group.coverage(for: .fiveHour) == [false, false])
+        }
+    }
+
     @Test("measured monthly and weekly take the lane, while simultaneous 5H and WK stay visible")
     func spanningWindows() throws {
         let rows = try #require(presentation(Fixtures.batch).groups.first { $0.id == .deepseek }).pools

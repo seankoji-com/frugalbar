@@ -519,7 +519,8 @@ public struct GlancePresentation: Equatable, Sendable {
 
     static func hasWalletLine(_ snapshot: QuotaSnapshot) -> Bool {
         if !snapshot.apiCredits.isEmpty || snapshot.monthlyAPICredit != nil
-            || snapshot.openAIMonthlyCredit != nil || snapshot.geminiAPICredit != nil { return true }
+            || snapshot.openAIMonthlyCredit != nil || snapshot.openAIMonthlyCreditStatus != nil
+            || snapshot.geminiAPICredit != nil { return true }
         if (snapshot.resetCreditsAvailable ?? 0) > 0 { return true }
         // A direct balance (OpenRouter, DeepSeek's own credit) lives only in
         // the Wallet, so the Wallet takes it whatever its reading: a failed

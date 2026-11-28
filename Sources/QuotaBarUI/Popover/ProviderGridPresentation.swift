@@ -42,10 +42,12 @@ struct ProviderGridPresentation {
             }
         }
 
-        /// A measured exhausted month takes the lane. An exhausted week can
-        /// take it if the short window isn't also exhausted and there is no
-        /// monthly reading to show.
+        /// Claude's single measured plan window takes the lane. An exhausted
+        /// month also takes it, as does an exhausted week with no exhausted
+        /// short window or monthly reading to show.
         var spanningColumn: WindowColumn? {
+            if snapshot.vendorId == .claude, windows.count == 1, let only = windows.first,
+               only.value.remaining != nil, !only.value.bar.isBlocked { return only.key }
             if let month = windows[.monthly], WindowGridPresentation.isExhausted(month.bar) { return .monthly }
             if let week = windows[.weekly], WindowGridPresentation.isExhausted(week.bar),
                windows[.monthly] == nil, windows[.fiveHour]?.isSpent != true { return .weekly }
@@ -79,11 +81,17 @@ struct ProviderGridPresentation {
             return empties ? 0 : window.remaining
         }
 
-        /// Whether this pool brings headroom of its own to `column` — the
-        /// green dot under the group's bar. Red is "nothing here": no reading,
-        /// a stale or blocked one, or spent on a window at least this long.
+        /// Availability in an inactive window belongs to the dots alone.
+        /// There is no published short-window fraction to add to the average.
+        var canStartClaudeFiveHourWindow: Bool {
+            snapshot.vendorId == .claude && snapshot.claudeFiveHourInactive
+                && snapshot.status.confidence == .measured
+                && isCurrent && state == .usable && windows[.fiveHour] == nil
+        }
+
         func offersHeadroom(for column: WindowColumn) -> Bool {
-            (headroom(for: column) ?? 0) > 0
+            if column == .fiveHour, canStartClaudeFiveHourWindow { return true }
+            return (headroom(for: column) ?? 0) > 0
         }
 
         init(snapshot: QuotaSnapshot, group: VendorIdentifier, now: Date) {
@@ -229,6 +237,13 @@ struct ProviderGridPresentation {
         /// own to the window, red where it gives you nothing here.
         func coverage(for column: WindowColumn) -> [Bool] {
             pools.map { $0.offersHeadroom(for: column) }
+        }
+
+        func inactiveWindowAvailability(for column: WindowColumn) -> String {
+            guard column == .fiveHour else { return "" }
+            let count = pools.filter(\.canStartClaudeFiveHourWindow).count
+            guard count > 0 else { return "" }
+            return ", \(count) \(count == 1 ? "pool" : "pools") available to start a five-hour session"
         }
 
         /// Pools counted in the column's average at 0 — spent, or emptied by a

@@ -342,6 +342,58 @@ struct UXRenderTests {
         .background(Theme.surface), name: "provider-grid-gemini-wallet", directory: directory)
     }
 
+    @Test func renderClaudeInactiveFiveHourWindow() async throws {
+        let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let primary = GlanceFixtures.claudeWithInactiveFiveHourWindow
+        let secondary = GlanceFixtures.claude(GlanceFixtures.secondary, [
+            GlanceFixtures.bar("5H", 1, resetsInHours: 3, windowHours: 5),
+            GlanceFixtures.bar("WK", 0.55, resetsInHours: 120, windowHours: 168),
+        ])
+        let agy = [GlanceFixtures.burner, GlanceFixtures.account2].map { account in
+            GlanceFixtures.agy(.antigravityClaude, account, [
+                GlanceFixtures.bar("WK", 1, resetsInHours: 96, windowHours: 168),
+            ])
+        }
+        let grid = ProviderGridPresentation(snapshots: [primary, secondary] + agy,
+                                            serviceOrder: [.claude], now: GlanceFixtures.now)
+        try await save(ProviderGridView(presentation: grid, expanded: .claude)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(Theme.edgeMargin).frame(width: PopoverRootView.popoverWidth)
+            .background(Theme.surface), name: "claude-inactive-five-hour", directory: directory)
+    }
+
+    @Test func renderOpenAIGrantWallet() async throws {
+        let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let now = GlanceFixtures.now
+        var snapshot = try #require(GlanceFixtures.batchWithWallet.first { $0.vendorId == .openai })
+        snapshot.openAIMonthlyCredit = nil
+        snapshot.openAIMonthlyCreditStatus = .noCurrentGrant
+        let wallet = WalletPresentation(snapshots: [snapshot], now: now)
+        try await save(WalletSection(presentation: wallet, now: now)
+            .padding(Theme.edgeMargin).frame(width: PopoverRootView.popoverWidth)
+            .background(Theme.surface), name: "wallet-openai-no-current-grant", directory: directory)
+        let text = try renderedText("wallet-openai-no-current-grant", directory: directory)
+        #expect(text.contains { $0.contains("No current monthly grant") }, "\(text)")
+    }
+
+    @Test func renderClaudeGrantWallet() async throws {
+        let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]!)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let now = GlanceFixtures.now
+
+        let grants = WalletPresentation(snapshots: GlanceFixtures.batchWithWallet, now: now)
+        try await save(WalletSection(presentation: grants, now: now)
+            .padding(Theme.edgeMargin)
+            .frame(width: PopoverRootView.popoverWidth)
+            .background(Theme.surface), name: "wallet-claude-grant", directory: directory)
+        let grantText = try renderedText("wallet-claude-grant", directory: directory)
+        #expect(grantText.contains { $0.contains("Claude API grant") && $0.contains("Primary") }, "\(grantText)")
+        #expect(grantText.contains { $0.contains("$200.00") }, "\(grantText)")
+        #expect(grantText.contains { $0.contains("14% elapsed") }, "\(grantText)")
+    }
+
     /// Three states v0.32.0's review checked by reading code only: the Gemini
     /// group expanded with each row naming its route, Wallet tags at full
     /// width beside their glyph-only form, and a spent Wallet credit bar.

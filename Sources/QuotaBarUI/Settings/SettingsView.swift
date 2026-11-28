@@ -661,6 +661,7 @@ public struct SettingsView: View {
                 showOpenAIMonthlyCredit = true
             }
             if openAIMonthlyEnabled {
+                OpenAIMonthlyCreditStatusView()
                 Button("Disconnect OpenAI monthly credit") {
                     OpenAIMonthlyCreditSession.shared.disconnect()
                     openAIMonthlyEnabled = false
