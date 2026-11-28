@@ -41,6 +41,7 @@ struct WalletPresentation: Equatable, Sendable {
         /// "configured" for a figure the user typed; "last reading" when the
         /// vendor's newest poll failed. Drawn as a small tag, not a subtitle.
         var tag: String? = nil
+        var statusNote: String? = nil
         /// The figure on the right: "$100.00/mo", "60,085 credits", "107d remaining".
         let figure: String?
         /// What the figure is (owner, 25 Nov 2026): "left", "grant", "credit",
@@ -60,7 +61,9 @@ struct WalletPresentation: Equatable, Sendable {
 
     let rows: [Row]
 
-    init(snapshots: [QuotaSnapshot], now: Date) {
+    init(snapshots: [QuotaSnapshot], now: Date, googleAccount: GoogleDeveloperGrant.Account? = nil,
+         googleGrant: GoogleDeveloperGrant? = nil, googleFailure: GoogleDeveloperGrant.Failure? = nil,
+         googleIsReading: Bool = false) {
         var rows: [Row] = []
         var geminiCreditAccounts: Set<String> = []
         for snapshot in snapshots where snapshot.category != .developerLimits {
@@ -223,7 +226,68 @@ struct WalletPresentation: Equatable, Sendable {
                     spoken: credit.spoken))
             }
         }
+        if let googleAccount {
+            rows.append(Self.googleRow(account: googleAccount, grant: googleGrant, failure: googleFailure,
+                                       isReading: googleIsReading, now: now))
+        }
         self.rows = rows
+    }
+
+    private static func googleRow(account: GoogleDeveloperGrant.Account, grant: GoogleDeveloperGrant?,
+                                  failure: GoogleDeveloperGrant.Failure?, isReading: Bool, now: Date) -> Row {
+        let title = "Google Developer Program"
+        let identity = "\(account.email), billing account \(account.billingID)"
+        let id = "google-developer-grant"
+        if let grant, grant.account == account, grant.expiresAt > now,
+           failure == nil || failure?.keepsLastReading == true {
+            let expiry = "Expires \(grant.expiresAt.formatted(date: .abbreviated, time: .omitted))"
+            let remaining = MoneyText.format(grant.remaining, code: grant.currency)
+            let total = MoneyText.format(grant.total, code: grant.currency)
+            let currencySuffix = " \(grant.currency)"
+            let figure: String
+            if remaining.hasSuffix(currencySuffix) {
+                let left = wholeMoneyText(remaining.dropLast(currencySuffix.count))
+                let granted = wholeMoneyText(total.dropLast(currencySuffix.count))
+                figure = "\(left)/\(granted)\(currencySuffix)"
+            } else {
+                figure = "\(remaining) / \(total)"
+            }
+            let used = NSDecimalNumber(decimal: (grant.total - grant.remaining) / grant.total).doubleValue
+            let bar = DualBarMetrics(primaryFraction: used, label: "MO", resetsAt: grant.expiresAt)
+            let stale = failure.map { ", last reading. \($0.message)" } ?? ""
+            return Row(id: id, vendor: .gemini, title: title, tag: failure == nil ? nil : "last reading",
+                       statusNote: failure == nil ? nil : "Last reading",
+                       figure: figure, figureRole: "left of grant",
+                       tone: used >= QuotaSnapshot.exhaustionThreshold ? .exhausted : .normal,
+                       meter: .credit(bar),
+                       spoken: "\(title), \(identity), \(remaining) left of \(total) (\(grant.currency)), \(expiry)\(stale)")
+        }
+        let expired = grant.map { $0.account == account && $0.expiresAt <= now } ?? false
+        let unavailable = expired && (failure == nil || failure?.keepsLastReading == true) ? .expired : failure
+        let status = unavailable?.message ?? (isReading ? "Reading grant…" : "Awaiting grant read")
+        let label: String
+        switch unavailable {
+        case .signIn: label = "Sign in"
+        case .wrongAccount: label = "Account changed"
+        case .noGrant: label = "No grant"
+        case .unapplied: label = "Unapplied"
+        case .expired: label = "Expired"
+        case .rateLimited: label = "Rate limited"
+        case .offline, .timedOut, .unavailable, .invalid: label = "Read failed"
+        case nil: label = isReading ? "Reading…" : "Awaiting read"
+        }
+        let note: String? = switch unavailable {
+        case .signIn, .wrongAccount: "Reconnect in Settings → Gemini"
+        default: nil
+        }
+        return Row(id: id, vendor: .gemini, title: title, statusNote: note, figure: label, tone: .unknown,
+                   spoken: "\(title), \(identity), \(status)")
+    }
+
+    private static func wholeMoneyText(_ amount: Substring) -> Substring {
+        guard let decimal = amount.firstIndex(of: "."),
+              amount[amount.index(after: decimal)...].allSatisfy({ $0 == "0" }) else { return amount }
+        return amount[..<decimal]
     }
 
     /// The name a credit row leads with. ChatGPT, not Codex: the credits

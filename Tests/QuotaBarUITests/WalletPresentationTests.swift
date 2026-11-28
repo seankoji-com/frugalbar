@@ -13,6 +13,69 @@ struct WalletPresentationTests {
                            now: now)
     }
 
+    @Test func googleGrantKeepsItsOwnIdentityAndMoneyBesideTheConfiguredCap() throws {
+        let account = GoogleDeveloperGrant.Account(email: "grant@example.test", billingID: "000000-AAAAAA-BBBBBB")
+        let grant = GoogleDeveloperGrant(account: account, currency: "AUD", total: 14, remaining: 8.25,
+                                         expiresAt: now.addingTimeInterval(86_400))
+        let snapshots = GlancePresentation(snapshots: F.batchWithWallet, now: now).walletSnapshots
+        let rows = WalletPresentation(snapshots: snapshots, now: now, googleAccount: account, googleGrant: grant).rows
+        #expect(Array(rows.dropLast()) == wallet.rows)
+        let row = try #require(rows.last)
+        #expect(row.title == "Google Developer Program")
+        #expect(row.figure == "A$8.25 / A$14.00")
+        #expect(row.spoken.contains("grant@example.test"))
+        #expect(row.spoken.contains("A$8.25 left of A$14.00 (AUD), Expires"))
+        #expect(row.spoken.contains("000000-AAAAAA-BBBBBB"))
+        #expect(row.snapshotID.isEmpty && row.balanceSeriesID == nil)
+        guard case .credit(let meter) = row.meter else { Issue.record("Grant has no usage meter"); return }
+        #expect(meter.resetsAt == grant.expiresAt && meter.paceMarker == nil)
+        #expect(abs((meter.primaryFraction ?? 0) - 5.75 / 14) < 0.0001)
+    }
+
+    @Test func googleGrantDoesNotDisplayAmountsForExpiredFailedOrOtherAccountReads() throws {
+        let account = GoogleDeveloperGrant.Account(email: "grant@example.test", billingID: "000000-AAAAAA-BBBBBB")
+        let other = GoogleDeveloperGrant.Account(email: "other@example.test", billingID: "000000-CCCCCC-DDDDDD")
+        let grant = GoogleDeveloperGrant(account: account, currency: "USD", total: 10, remaining: 9,
+                                         expiresAt: now.addingTimeInterval(60))
+        let cases: [(Date, GoogleDeveloperGrant.Account, GoogleDeveloperGrant.Failure?, String)] = [
+            (now.addingTimeInterval(60), account, nil, "Expired"),
+            (now.addingTimeInterval(60), account, .offline, "Expired"),
+            (now, account, .wrongAccount, "Account changed"),
+            (now, other, nil, "Awaiting read"),
+        ]
+        for (date, identity, failure, status) in cases {
+            let row = try #require(WalletPresentation(snapshots: [], now: date, googleAccount: identity,
+                                                       googleGrant: grant, googleFailure: failure).rows.first)
+            #expect(row.figure == status)
+            #expect(row.meter == nil)
+            #expect(row.statusNote == (failure == .wrongAccount ? "Reconnect in Settings → Gemini" : nil))
+        }
+        #expect(WalletPresentation(snapshots: [], now: now, googleGrant: grant).rows.isEmpty)
+    }
+
+    @Test func transientGoogleGrantFailureKeepsTheReadingWithItsStatus() throws {
+        let account = GoogleDeveloperGrant.Account(email: "grant@example.test", billingID: "000000-AAAAAA-BBBBBB")
+        let grant = GoogleDeveloperGrant(account: account, currency: "USD", total: 10, remaining: 9,
+                                         expiresAt: now.addingTimeInterval(60))
+        let row = try #require(WalletPresentation(snapshots: [], now: now, googleAccount: account,
+                                                   googleGrant: grant, googleFailure: .offline).rows.first)
+        #expect(row.figure == "$9.00 / $10.00")
+        #expect(row.tag == "last reading")
+        #expect(row.statusNote == "Last reading")
+        #expect(row.spoken.contains("Could not reach Google Benefits"))
+    }
+
+    @Test(arguments: [(125.0, "125/300 EUR"), (125.25, "125.25/300 EUR")])
+    func googleGrantShowsTheCurrencyCodeOnceInTheMeter(remaining: Double, figure: String) throws {
+        let account = GoogleDeveloperGrant.Account(email: "grant@example.test", billingID: "000000-AAAAAA-BBBBBB")
+        let grant = GoogleDeveloperGrant(account: account, currency: "EUR", total: 300, remaining: Decimal(remaining),
+                                         expiresAt: now.addingTimeInterval(86_400))
+        let row = try #require(WalletPresentation(snapshots: [], now: now, googleAccount: account,
+                                                   googleGrant: grant).rows.first)
+        #expect(row.figure == figure)
+        #expect(row.spoken.contains("\(MoneyText.format(grant.remaining, code: "EUR")) left of 300.00 EUR"))
+    }
+
     @Test("one line per credit, each naming its provider and any named account, with no group headers")
     func singleLines() {
         #expect(wallet.rows.map(\.title) == [

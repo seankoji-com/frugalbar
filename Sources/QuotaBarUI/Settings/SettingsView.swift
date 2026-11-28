@@ -458,6 +458,9 @@ public struct SettingsView: View {
         case .gemini:
             AntigravityAccountSettingsView()
             googleConnectionSection
+            if let grantSession = store?.googleDeveloperGrants {
+                GoogleDeveloperGrantSettings(session: grantSession, isMonitoringEnabled: !hiddenProviders.contains(.gemini))
+            }
             Section("API billing") {
                 // One credit per Google account: each AI Studio key bills to
                 // its own Cloud Billing account (owner, 24 Nov 2026).

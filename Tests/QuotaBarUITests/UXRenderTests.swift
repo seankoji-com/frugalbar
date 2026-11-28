@@ -11,6 +11,41 @@ import WebKit
 @Suite("UX renders", .enabled(if: ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"] != nil))
 @MainActor
 struct UXRenderTests {
+    @Test func renderGoogleDeveloperGrant() async throws {
+        let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let now = GlanceFixtures.now
+        let account = GoogleDeveloperGrant.Account(email: "grant@example.test", billingID: "000000-AAAAAA-BBBBBB")
+        let grant = GoogleDeveloperGrant(account: account, currency: "AUD", total: 14, remaining: 8.25,
+                                         expiresAt: now.addingTimeInterval(86_400))
+        let snapshots = GlancePresentation(snapshots: GlanceFixtures.batchWithWallet, now: now).walletSnapshots
+        for (name, failure) in [
+            ("wallet-google-grant", nil as GoogleDeveloperGrant.Failure?),
+            ("wallet-google-grant-account-changed", .wrongAccount),
+            ("wallet-google-grant-last-reading", .offline),
+        ] {
+            let wallet = WalletPresentation(snapshots: snapshots, now: now, googleAccount: account,
+                                            googleGrant: grant, googleFailure: failure)
+            try await save(WalletSection(presentation: wallet, now: now)
+                .padding(Theme.edgeMargin).frame(width: PopoverRootView.popoverWidth).background(Theme.surface),
+                name: name, directory: directory)
+        }
+        let stale = try renderedText("wallet-google-grant-last-reading", directory: directory)
+        #expect(stale.contains { $0.contains("Last reading") }, "\(stale)")
+        let changed = try renderedText("wallet-google-grant-account-changed", directory: directory)
+        #expect(changed.contains { $0.contains("Reconnect in Settings") }, "\(changed)")
+        let eur = GoogleDeveloperGrant(account: account, currency: "EUR", total: 300, remaining: 125,
+                                       expiresAt: now.addingTimeInterval(14 * 86_400))
+        let longAmountWallet = WalletPresentation(snapshots: snapshots, now: now, googleAccount: account,
+                                                  googleGrant: eur)
+        try await save(WalletSection(presentation: longAmountWallet, now: now)
+            .padding(Theme.edgeMargin).frame(width: PopoverRootView.popoverWidth).background(Theme.surface),
+            name: "wallet-google-grant-long-amount", directory: directory)
+        try await save(Form { GoogleDeveloperGrantSettings(session: .shared) }
+            .formStyle(.grouped).frame(width: 520, height: 190),
+            name: "settings-google-grant-disconnected", directory: directory)
+    }
+
     /// Design B avatars, the single spent red across Command Code and OpenCode
     /// Go, a named Claude row carrying the linked monthly credit, and an
     /// two OpenDesign Go workspace rows.

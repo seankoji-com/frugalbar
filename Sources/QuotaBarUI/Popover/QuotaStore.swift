@@ -46,6 +46,7 @@ public final class QuotaStore {
     public static let balanceBucketSeconds = 3_600
     /// How many events `recentEvents` holds at most.
     public static let recentEventsLimit = 20
+    public let googleDeveloperGrants: GoogleDeveloperGrantSession?
 
     /// Called on the main actor whenever `summary` changes.
     ///
@@ -98,7 +99,8 @@ public final class QuotaStore {
         eventsLoader: (@Sendable (_ vendor: VendorIdentifier?, _ instanceId: String?, _ kinds: Set<AIEventKind>?, _ since: Date?, _ limit: Int?) async -> [AIEvent]?)? = nil,
         tokenUsageLoader: (@Sendable (_ since: Date, _ until: Date, _ bucketSeconds: Int, _ anchor: Date) async -> QuotaHistoryStore.TokenUsage?)? = nil,
         balanceSeriesLoader: (@Sendable (_ since: Date, _ until: Date, _ bucketSeconds: Int, _ seriesIds: [String]?) async -> [String: [BalancePoint]]?)? = nil,
-        activityStatusLoader: (@Sendable () async -> ActivityIngestionEngine.Status?)? = nil
+        activityStatusLoader: (@Sendable () async -> ActivityIngestionEngine.Status?)? = nil,
+        googleDeveloperGrants: GoogleDeveloperGrantSession? = nil
     ) {
         self.manager = manager
         self.historyRecorder = historyRecorder
@@ -108,6 +110,7 @@ public final class QuotaStore {
         self.tokenUsageLoader = tokenUsageLoader
         self.balanceSeriesLoader = balanceSeriesLoader
         self.activityStatusLoader = activityStatusLoader
+        self.googleDeveloperGrants = googleDeveloperGrants
     }
 
     /// One vendor's recorded readings since `since` (all of them when nil).
@@ -194,6 +197,7 @@ public final class QuotaStore {
 
     /// Loads from cache when fresh, otherwise fetches.
     public func load() async {
+        googleDeveloperGrants?.scheduleRefresh()
         await run { await self.manager.refresh() }
     }
 
@@ -269,6 +273,7 @@ public final class QuotaStore {
     /// so this queues one more pass for when it ends instead of dropping the
     /// request. Deliberately non-interactive so workspace edits never prompt.
     public func applyProviderPreferences() async {
+        googleDeveloperGrants?.applyMonitoringPreference()
         if isRefreshing {
             forcedRefreshPending = true
             return
