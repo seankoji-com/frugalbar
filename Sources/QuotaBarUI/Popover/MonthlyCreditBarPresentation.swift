@@ -32,7 +32,7 @@ public struct MonthlyCreditBarPresentation: Equatable, Sendable {
     public let spoken: String
 
     public init(credit: ClaudeMonthlyCredit, now: Date, calendar: Calendar = .current) {
-        self.title = "API grant"
+        self.title = "API Credit"
         let amount = MoneyText.format(credit.amountUSD, code: "USD")
         self.amountText = amount
         self.isStale = credit.refreshFailed

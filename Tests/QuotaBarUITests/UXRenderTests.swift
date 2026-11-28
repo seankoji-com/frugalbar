@@ -418,14 +418,19 @@ struct UXRenderTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let now = GlanceFixtures.now
 
-        let grants = WalletPresentation(snapshots: GlanceFixtures.batchWithWallet, now: now)
+        var snapshots = GlanceFixtures.batchWithWallet
+        let primary = try #require(snapshots.firstIndex { $0.claudeAccount?.id == GlanceFixtures.primary.id })
+        snapshots[primary].scopedBars = []
+        let grants = WalletPresentation(snapshots: snapshots, now: now)
         try await save(WalletSection(presentation: grants, now: now)
             .padding(Theme.edgeMargin)
             .frame(width: PopoverRootView.popoverWidth)
             .background(Theme.surface), name: "wallet-claude-grant", directory: directory)
         let grantText = try renderedText("wallet-claude-grant", directory: directory)
-        #expect(grantText.contains { $0.contains("Claude API grant") && $0.contains("Primary") }, "\(grantText)")
-        #expect(grantText.contains { $0.contains("$200.00") }, "\(grantText)")
+        #expect(grantText.filter { $0 == "API Credit" }.count == 2, "\(grantText)")
+        #expect(grantText.contains { $0.contains("Fable reset") }, "\(grantText)")
+        #expect(grantText.contains { $0.contains("Bonus Credit") }, "\(grantText)")
+        #expect(grantText.contains { $0.contains("$200.00 grant") }, "\(grantText)")
         #expect(grantText.contains { $0.contains("14% elapsed") }, "\(grantText)")
     }
 
@@ -503,7 +508,7 @@ struct UXRenderTests {
         let tagged = WalletPresentation(
             snapshots: [plainGemini, midGemini, longGemini, staleBalance, midStale, staleClaude], now: now)
         #expect(tagged.rows.map(\.title) == [
-            "Gemini API cap", "Gemini API cap · Research", "Gemini API cap · research-burner-account@example.com",
+            "API Credit", "API Credit · Research", "API Credit · research-burner-account@example.com",
             "OpenRouter", "Claude Extra usage · Ops", "Claude Extra usage · Platform Engineering Shared Seat",
         ])
         // No CONFIGURED tag any more (owner, 26 Nov 2026): a typed figure's line

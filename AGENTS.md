@@ -361,14 +361,12 @@ returns nil from `consumptionFraction`, because a count of credits has no cap to
 be a fraction *of*. The popover draws the entries in the Wallet; the Wallet is
 absent when nobody published a credit or balance.
 
-**A configured credit is not a measurement, and Google's AI Studio credit
-cannot be measured.** The Prepay balance and monthly Google Developer Program
-credit on the Cloud Billing account behind a paid-tier Gemini API key are
-reported only in AI Studio's Billing tab. The balance is account-wide, shared
-by every project and key on it. The Gemini API
-(`generativelanguage.googleapis.com`) has no billing operation and
-an API key carries no billing IAM scope, so no documented API returns them —
-`GeminiAPICredit` is therefore the user's own figure, never a vendor reading.
+**Gemini API billing figures have separate sources.** The AI Studio Prepay
+balance is shared across the billing account's projects and keys.
+`GeminiAPICredit` stores the user's configured figures. `GoogleDeveloperGrantSession`
+reads the current Google Developer Program grant through the signed-in Benefits
+page and verifies the pinned email and billing account. A failed identity check
+clears the grant figures. A transient failure labels the last unexpired reading.
 Each Google account's AI Studio key bills to its own Cloud Billing account, so
 each account has its own credit (owner, 24 Nov 2026): `GeminiAPICreditStore`
 keeps one per Antigravity account id (`accountsDefaultsKey`), and the older
@@ -378,17 +376,16 @@ return through that fallback. A credit saved under an id discovery later folds
 into an account (`AntigravityAccount.historyAliases`) is still that account's
 (`GeminiAPICreditStore.credit(for:aliases:in:)`), and the next save moves it to
 the current id. Settings has one editor per account. Each is
-drawn in the Wallet as its own "Gemini API cap · <account>" line (the title
-names the figure for what it is), once per account however many routes read it,
-with an
+drawn in the Wallet as "API Credit" beside the Gemini icon, once per account
+however many routes read it. Add account names when two titles would collide.
+The figure carries a "cap" suffix, with an
 elapsed-month meter ("MO 63%" and the countdown beneath). The prepaid balance and
 monthly grant stay in Settings and are not drawn. The line always says
-*configured* and the date it was saved in its tooltip. Its fill is **elapsed
-calendar time**, never spend: no documented API returns an API key's spend, and
-dividing the prepaid balance into the cap would mix a prepaid pool with a spend
-limit. The line shows "MO 63%", and its tooltip and spoken label say "63% of
-the calendar month elapsed". It uses the informational colour, draws no quota
-pace marker, and takes no part in quota maths. The balance may be negative:
+*configured* and the date it was saved in its tooltip. Its normal meter shows
+elapsed calendar time. A current-month spend figure entered at or above the
+cap gives the row its spent treatment. Available prepaid funds and the cap
+describe independent figures. The tooltip and spoken label describe the meter.
+This row stays outside quota maths. The balance may be negative:
 Google documents a billing lag that overdraws it, and `MoneyText` prints the
 sign outside the symbol. It is
 deliberately **not** an `APICreditEntry`: that rides a
@@ -589,13 +586,10 @@ direct balance whose read failed is still a Wallet line that says why
 (`GlancePresentation` admits every `isDirectBalance` snapshot): it is in
 Subscriptions nowhere, so dropping it would hide the failure from both. Clicking
 a line opens the inspector of the snapshot it came from (`Row.snapshotID`).
-ChatGPT has two lines: the monthly API credit grant and
-the bonus credit count. Each Google account's configured Gemini API credit is
-its own "Gemini API cap · <account>" line in the Wallet, never under an
-Antigravity row in Subscriptions. The amount there is the **cap the user
-configured**, not a balance: Google publishes no spend and no credit-remaining
-for an API key, so the line can never say how close the project is to its cap,
-and a project at its cap answers `429` while credit remains. A model's reset
+ChatGPT shows the monthly API grant and "Bonus Credit" on separate lines.
+The configured Gemini row shows "API Credit" with a "cap" suffix on the
+amount. AI Studio can reject a request at its project cap while promotional
+or prepaid credit remains. A model's reset
 tickets (Fable) sit beside that model's line in its Claude account's Subscriptions
 row (`ModelTicketsBadge`); only plan-wide tickets, and a model ticket with no
 model line to sit beside, are Wallet lines. The Wallet is a `Grid`: a fixed
@@ -859,8 +853,15 @@ billing web session (`ClaudeMonthlyCredit`), not the promo/usage-credit pool
 above and not a balance or quota. The billing client reads that amount with
 `Number(value)`, so the decoder accepts both a JSON number and a numeric string;
 accepting only `String?` silently dropped a live entitlement. It is the
-"Claude Console" Wallet line, its amount as the figure (through
-`MoneyText.format`, so a whole USD amount keeps its cents) beside an `MO` meter.
+"API Credit" Wallet line beside the Claude icon. Its amount carries a "grant"
+suffix. The Console organisation balance and a current subscription grant are
+separate readings from the signed-in Console. `ClaudeConsoleCredit` retains
+current grants with a published zero. The grant meter uses the original and
+remaining amounts and places an even-use marker only with valid grant and
+expiry dates.
+The Console and Google Benefits readers honour vendor backoff for their
+individual web sessions. Their Settings refresh controls show the wait while
+the popover can still refresh the other providers.
 
 **The credit belongs to one named row, chosen by identity.** With multi-account
 discovery every Claude row is a named account, and named rows used to drop the
@@ -915,7 +916,7 @@ never evidence.
 **That meter is billing-cycle progress, never API spend.** The linked payload
 publishes no used or remaining figure, so `MonthlyCreditBarPresentation` fills
 the bar with the elapsed share of the calendar month ending at `next_grant_at`
-and prints "MO 87%" (plus the compact countdown); the tooltip and spoken label
+and prints "87% elapsed" with a compact countdown. The tooltip and spoken label
 say "87% of the billing month elapsed". It uses the
 informational `Theme.primary`, not a quota state colour, and takes no part in
 `consumptionFraction`, urgency, sorting, advice, history or the menu-bar icon.

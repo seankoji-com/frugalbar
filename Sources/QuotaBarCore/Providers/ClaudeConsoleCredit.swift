@@ -23,7 +23,7 @@ public struct ClaudeConsoleCredit: Equatable, Sendable {
     fileprivate let grants: [Grant]
 
     public func subscriptionGrant(at now: Date) -> Grant? {
-        grants.first { $0.expiresAt > now }
+        grants.first { $0.expiresAt > now && ($0.grantedAt.map { $0 <= now } ?? true) }
     }
 
     public func money(_ amount: Decimal) -> String {
@@ -206,7 +206,7 @@ enum ClaudeConsoleAPI {
             guard tranche.program_id == "subscription_api_credit", (tranche.currency ?? code) == code,
                   let original = tranche.granted_amount_minor_units.flatMap(whole),
                   let remaining = tranche.remaining_amount_minor_units.flatMap(whole),
-                  remaining > 0, original >= remaining,
+                  original > 0, remaining >= 0, original >= remaining,
                   let timestamp = tranche.expires_at, let expiry = date(timestamp), expiry > now else { return nil }
             return .init(remaining: Decimal(remaining) / Decimal(divisor),
                          original: Decimal(original) / Decimal(divisor),

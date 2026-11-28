@@ -37,7 +37,7 @@ struct WalletPresentation: Equatable, Sendable {
         let id: String
         let vendor: VendorIdentifier
         /// "ChatGPT API", "Claude Console · Primary", "OpenRouter".
-        let title: String
+        var title: String
         /// "configured" for a figure the user typed; "last reading" when the
         /// vendor's newest poll failed. Drawn as a small tag, not a subtitle.
         var tag: String? = nil
@@ -58,6 +58,8 @@ struct WalletPresentation: Equatable, Sendable {
         /// The snapshot this line came from: selecting the line opens its
         /// inspector, as the Subscriptions rows do.
         var snapshotID: String = ""
+        /// Used to tell otherwise identical short titles beside the same icon apart.
+        var compactTitleAccount: String? = nil
     }
 
     let rows: [Row]
@@ -115,7 +117,7 @@ struct WalletPresentation: Equatable, Sendable {
                     ? "\(usage.spoken), stale, the last poll failed"
                     : usage.spoken
                 rows.append(Row(
-                    id: snapshot.id + "#bonus", vendor: snapshot.vendorId, title: titled("\(provider) bonus"),
+                    id: snapshot.id + "#bonus", vendor: snapshot.vendorId, title: "Bonus Credit",
                     tag: staleTag,
                     figure: APICreditEntryPresentation(entry: entry).figure,
                     figureRole: "left",
@@ -123,14 +125,14 @@ struct WalletPresentation: Equatable, Sendable {
                     // A bar to the expiry; the even-use tick only when the
                     // grant date was confirmed too (`OpenAICreditGrant.periodLength`).
                     meter: usage.barMetrics.map { .credit($0) },
-                    spoken: usageSpoken))
+                    spoken: "\(titled(provider)), \(usageSpoken)"))
             }
             for (index, e) in p.subscriptionCredits.enumerated() {
                 let isBonus = snapshot.vendorId == .openai
                     && snapshot.apiCredits.contains { $0.id == "openai.api-credits" && $0.extendsSubscription }
                 rows.append(Row(
                     id: "\(snapshot.id)#sub\(index)", vendor: snapshot.vendorId,
-                    title: titled(isBonus ? "\(provider) bonus" : Self.prefixed(e.title, with: provider)),
+                    title: isBonus ? "Bonus Credit" : titled(Self.prefixed(e.title, with: provider)),
                     tag: staleTag, figure: e.figure, spoken: e.spoken(stale: staleTag != nil)))
             }
             if let promo = p.monthlyPromo {
@@ -159,43 +161,44 @@ struct WalletPresentation: Equatable, Sendable {
             if let credit = p.monthlyCredit {
                 rows.append(Row(
                     id: snapshot.id + "#console", vendor: snapshot.vendorId,
-                    title: titled("\(provider) \(credit.title)"),
+                    title: credit.title,
                     // The grant has its own billing read and freshness.
                     tag: credit.isStale ? "last reading" : nil,
-                    figure: credit.amountText,
+                    figure: "\(credit.amountText) grant",
                     figureRole: "grant",
                     meter: credit.fraction.map {
                         .elapsed(fraction: $0, countdown: credit.countdown,
                                  resetsAt: credit.periodEnd, windowLength: credit.periodLength,
                                  caption: credit.percentText.map { "\($0) elapsed" })
                     },
-                    spoken: credit.spoken))
+                    spoken: "\(titled(provider)), \(credit.spoken)", compactTitleAccount: account))
             }
             // Tickets ride the quota poll, so a failed poll carries them over:
             // their presence, count and expiry are the earlier poll's, and
             // they wear its LAST READING tag like the rest of that read.
             let staleSuffix = staleTag != nil ? ", last reading, the last poll failed" : ""
             for (label, credits) in Self.planTicketGroups(p, snapshot: snapshot, now: now) {
-                // "Claude Fable", not "Claude Fable reset ticket" (owner,
-                // 26 Nov 2026): the gold ticket glyph already says what it is,
-                // and the row is not a second place to explain a reset. A
-                // plan-wide ticket keeps a word for the scope it clears.
                 let scope = label.hasSuffix(" reset") ? String(label.dropLast(" reset".count)) : label
+                let isFable = snapshot.vendorId == .claude && scope.lowercased() == "fable"
                 let name = scope == "plan" ? "\(provider) reset" : "\(provider) \(scope)"
+                let title = isFable ? "Fable reset" : titled(name)
+                let identity = isFable ? "\(titled(provider)), " : ""
                 for index in 0..<credits.tickets {
                     rows.append(Row(
                         id: "\(snapshot.id)#ticket-\(label)-\(index)", vendor: snapshot.vendorId,
-                        title: titled(name),
+                        title: title,
                         tag: staleTag,
                         figure: credits.expiryPhrase(at: index, now: credits.now),
                         symbol: "ticket.fill",
-                        spoken: (index == 0 ? credits.spoken : credits.expirySpoken(at: index)) + staleSuffix))
+                        spoken: identity + (index == 0 ? credits.spoken : credits.expirySpoken(at: index)) + staleSuffix,
+                        compactTitleAccount: isFable ? account : nil))
                 }
                 if credits.overflow > 0 {
                     rows.append(Row(id: "\(snapshot.id)#ticket-\(label)-more", vendor: snapshot.vendorId,
-                                    title: titled(name), tag: staleTag,
+                                    title: title, tag: staleTag,
                                     figure: "+\(credits.overflow) more", symbol: "ticket.fill",
-                                    spoken: "\(credits.overflow) more" + staleSuffix))
+                                    spoken: identity + "\(credits.overflow) more" + staleSuffix,
+                                    compactTitleAccount: isFable ? account : nil))
                 }
             }
 
@@ -211,14 +214,8 @@ struct WalletPresentation: Equatable, Sendable {
                 let b = credit.budget
                 rows.append(Row(
                     id: "gemini-api-key:\(geminiKey)", vendor: .gemini,
-                    // The title names the figure for what it is (owner, 26 Nov
-                    // 2026): the amount is the *cap* the account holder typed
-                    // from AI Studio, and the meter under it is elapsed calendar
-                    // time — never spend and never a remaining balance. Without
-                    // the word, "A$14.00" beside "MO 45%" read as credit left,
-                    // which is exactly the console figure it is not.
-                    title: snapshot.antigravityAccount.map { "Gemini API cap · \($0.name)" } ?? "Gemini API cap",
-                    figure: b.amountText,
+                    title: "API Credit",
+                    figure: "\(b.amountText) cap",
                     figureRole: "cap",
                     tone: b.isExhausted ? .exhausted : .normal,
                     meter: b.isExhausted
@@ -226,7 +223,7 @@ struct WalletPresentation: Equatable, Sendable {
                                                  resetsAt: b.periodEnd, windowLength: b.periodLength))
                         : .elapsed(fraction: b.fraction, countdown: b.countdown,
                                     resetsAt: b.periodEnd, windowLength: b.periodLength),
-                    spoken: credit.spoken))
+                    spoken: "\(titled("Gemini")), \(credit.spoken)", compactTitleAccount: account))
             }
         }
         if let googleAccount {
@@ -241,7 +238,14 @@ struct WalletPresentation: Equatable, Sendable {
             rows.append(Row(id: "claude.console.balance", vendor: .claude, title: title, detail: message,
                             figure: nil, spoken: "\(title). \(message)"))
         }
-        self.rows = rows
+        self.rows = rows.map { row in
+            guard let account = row.compactTitleAccount,
+                  rows.contains(where: { $0.vendor == row.vendor && $0.title == row.title
+                      && $0.compactTitleAccount != account }) else { return row }
+            var named = row
+            named.title += " · \(account)"
+            return named
+        }
     }
 
     private static func googleRow(account: GoogleDeveloperGrant.Account, grant: GoogleDeveloperGrant?,

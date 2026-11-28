@@ -35,6 +35,15 @@ struct ClaudeConsoleWalletTests {
         #expect(undatedMeter.paceMarker == nil)
         #expect(fresh.rows.allSatisfy { $0.tag == nil })
 
+        let spent = WalletPresentation(snapshots: [], now: now, console: try readCredit(amount: 0, remaining: 0))
+        #expect(spent.rows.last?.figure == "$0.00 left")
+        #expect(spent.rows.last?.tone == .exhausted)
+        if case .credit(let spentMeter)? = spent.rows.last?.meter {
+            #expect(spentMeter.primaryFraction == 1)
+        } else {
+            Issue.record("The spent grant has no credit meter")
+        }
+
         let expiry = try #require(credit.subscriptionGrant(at: now)?.expiresAt)
         let stale = WalletPresentation(snapshots: [], now: expiry, console: credit, consoleFailure: .offline)
         #expect(stale.rows.count == 1)
@@ -168,9 +177,9 @@ struct ClaudeConsoleWalletTests {
         }
     }
 
-    private func readCredit(amount: Int, grant: Bool = true, dated: Bool = true) throws -> ClaudeConsoleCredit {
+    private func readCredit(amount: Int, grant: Bool = true, dated: Bool = true, remaining: Int = 8340) throws -> ClaudeConsoleCredit {
         let grantedAt = dated ? #","granted_at":"2026-08-22T00:00:00Z""# : ""
-        let tranches = grant ? #"[{"program_id":"subscription_api_credit","granted_amount_minor_units":20000,"remaining_amount_minor_units":8340,"expires_at":"2026-10-01T00:00:00Z"\#(grantedAt)}]"# : "[]"
+        let tranches = grant ? #"[{"program_id":"subscription_api_credit","granted_amount_minor_units":20000,"remaining_amount_minor_units":\#(remaining),"expires_at":"2026-10-01T00:00:00Z"\#(grantedAt)}]"# : "[]"
         let json = #"{"amount":\#(amount),"currency":"USD","promo_tranches":\#(tranches)}"#
         return try ClaudeConsoleAPI.credit(from: Data(json.utf8), organization: organization, now: now)
     }

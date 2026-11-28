@@ -85,7 +85,7 @@ final class ClaudeConsoleWebSession: NSObject, WKNavigationDelegate {
         guard !TestHost.isActive else { return .init(wire: .failure(.notConfigured)) }
         let started = readGeneration
         if let onPage, onPage != navigationID || !isOnConsole || webView.isLoading {
-            return .init(wire: .failure(.credentialRejected))
+            return .init(wire: .failure(isOnConsole ? .timedOut : .credentialRejected))
         }
         if let failure = await waitForConsole() { return .init(wire: .failure(failure)) }
         guard started == readGeneration else { return .init(wire: .failure(.notConfigured)) }
@@ -99,7 +99,7 @@ final class ClaudeConsoleWebSession: NSObject, WKNavigationDelegate {
             }
         }
         guard page == navigationID, isOnConsole, !webView.isLoading else {
-            return .init(wire: .failure(.credentialRejected))
+            return .init(wire: .failure(isOnConsole ? .timedOut : .credentialRejected))
         }
         if text == "timeout" { return .init(wire: .failure(.timedOut)) }
         return .init(wire: OpenDesignWebSession.result(fromProjection: text), page: page)
