@@ -448,6 +448,9 @@ public struct SettingsView: View {
         case .claude:
             ClaudeAccountSettingsView()
             claudeCreditSection
+            if let console = store?.claudeConsole {
+                ClaudeConsoleSettingsSection(monitor: console)
+            }
         case .openai:
             OpenAIAccountSettingsView(
                 accountKey: store?.snapshots.first(where: { $0.vendorId == .openai })?.openAIAccountKey

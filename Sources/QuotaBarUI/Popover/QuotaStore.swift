@@ -19,6 +19,7 @@ public final class QuotaStore {
     /// True once a poll has completed. Lets the popover tell "still loading"
     /// from "loaded, and every provider is hidden".
     public private(set) var hasLoaded = false
+    public let claudeConsole: ClaudeConsoleCreditMonitor?
     /// Recent-pace forecast per provider instance, from recorded history. Empty
     /// when no `readingsLoader` was given or history is too thin to fit a trend.
     /// Keyed by `snapshot.id`, so two OpenCode Go workspaces get their own
@@ -100,9 +101,11 @@ public final class QuotaStore {
         tokenUsageLoader: (@Sendable (_ since: Date, _ until: Date, _ bucketSeconds: Int, _ anchor: Date) async -> QuotaHistoryStore.TokenUsage?)? = nil,
         balanceSeriesLoader: (@Sendable (_ since: Date, _ until: Date, _ bucketSeconds: Int, _ seriesIds: [String]?) async -> [String: [BalancePoint]]?)? = nil,
         activityStatusLoader: (@Sendable () async -> ActivityIngestionEngine.Status?)? = nil,
-        googleDeveloperGrants: GoogleDeveloperGrantSession? = nil
+        googleDeveloperGrants: GoogleDeveloperGrantSession? = nil,
+        claudeConsole: ClaudeConsoleCreditMonitor? = nil
     ) {
         self.manager = manager
+        self.claudeConsole = claudeConsole
         self.historyRecorder = historyRecorder
         self.readingsLoader = readingsLoader
         self.vendorReadingsLoader = vendorReadingsLoader
@@ -198,6 +201,7 @@ public final class QuotaStore {
     /// Loads from cache when fresh, otherwise fetches.
     public func load() async {
         googleDeveloperGrants?.scheduleRefresh()
+        claudeConsole?.refreshIfNeeded()
         await run { await self.manager.refresh() }
     }
 
@@ -250,6 +254,7 @@ public final class QuotaStore {
     /// `allowInteractiveUnlock` defaults to `false`: only explicit refresh/unlock
     /// clicks carry interactive Keychain unlock intent.
     public func forceRefresh(allowInteractiveUnlock: Bool = false) async {
+        claudeConsole?.refreshIfNeeded(force: allowInteractiveUnlock)
         if isRefreshing {
             // Join the manager's pass while it can still select only skipped
             // or failed providers. Queuing a separate forced pass here would
@@ -274,6 +279,7 @@ public final class QuotaStore {
     /// request. Deliberately non-interactive so workspace edits never prompt.
     public func applyProviderPreferences() async {
         googleDeveloperGrants?.applyMonitoringPreference()
+        claudeConsole?.refreshIfNeeded()
         if isRefreshing {
             forcedRefreshPending = true
             return

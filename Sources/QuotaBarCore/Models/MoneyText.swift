@@ -34,6 +34,18 @@ public enum MoneyText {
         }
     }
 
+    /// For a vendor that publishes its own scale, keep every reported digit.
+    static func format(_ amount: Decimal, code: String, fractionDigits: Int) -> String {
+        let sign = amount < 0 ? "-" : ""
+        let value = abs(amount).formatted(.number.locale(Locale(identifier: "en_US_POSIX"))
+            .grouping(.never).precision(.fractionLength(fractionDigits)))
+        switch code {
+        case "AUD": return sign + "A$" + value
+        case "USD": return sign + "$" + value
+        default: return sign + value + " " + code
+        }
+    }
+
     /// The currency's own minor-unit digit count (ISO 4217).
     ///
     /// The exceptions are published, not guessed: the zero-decimal currencies

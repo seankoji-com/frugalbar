@@ -42,6 +42,7 @@ struct WalletPresentation: Equatable, Sendable {
         /// vendor's newest poll failed. Drawn as a small tag, not a subtitle.
         var tag: String? = nil
         var statusNote: String? = nil
+        var detail: String? = nil
         /// The figure on the right: "$100.00/mo", "60,085 credits", "107d remaining".
         let figure: String?
         /// What the figure is (owner, 25 Nov 2026): "left", "grant", "credit",
@@ -63,7 +64,9 @@ struct WalletPresentation: Equatable, Sendable {
 
     init(snapshots: [QuotaSnapshot], now: Date, googleAccount: GoogleDeveloperGrant.Account? = nil,
          googleGrant: GoogleDeveloperGrant? = nil, googleFailure: GoogleDeveloperGrant.Failure? = nil,
-         googleIsReading: Bool = false) {
+         googleIsReading: Bool = false, console: ClaudeConsoleCredit? = nil,
+         consoleOrganization: ClaudeConsoleOrganization? = nil,
+         consoleFailure: ClaudeConsoleFailure? = nil) {
         var rows: [Row] = []
         var geminiCreditAccounts: Set<String> = []
         for snapshot in snapshots where snapshot.category != .developerLimits {
@@ -230,6 +233,14 @@ struct WalletPresentation: Equatable, Sendable {
             rows.append(Self.googleRow(account: googleAccount, grant: googleGrant, failure: googleFailure,
                                        isReading: googleIsReading, now: now))
         }
+        if let console {
+            rows += Self.consoleRows(console, failure: consoleFailure, now: now)
+        } else if let consoleOrganization, let consoleFailure {
+            let title = Self.consoleBalanceTitle(consoleOrganization)
+            let message = "\(consoleFailure.headline). \(consoleFailure.remedy)"
+            rows.append(Row(id: "claude.console.balance", vendor: .claude, title: title, detail: message,
+                            figure: nil, spoken: "\(title). \(message)"))
+        }
         self.rows = rows
     }
 
@@ -288,6 +299,42 @@ struct WalletPresentation: Equatable, Sendable {
         guard let decimal = amount.firstIndex(of: "."),
               amount[amount.index(after: decimal)...].allSatisfy({ $0 == "0" }) else { return amount }
         return amount[..<decimal]
+    }
+
+    private static func consoleBalanceTitle(_ organization: ClaudeConsoleOrganization) -> String {
+        organization.name.map { "Claude Console total balance · \($0)" } ?? "Claude Console total balance"
+    }
+
+    private static func consoleRows(_ credit: ClaudeConsoleCredit, failure: ClaudeConsoleFailure?, now: Date) -> [Row] {
+        let name = credit.organization.name.map { " · \($0)" } ?? ""
+        let tag: String? = failure == nil ? nil : "last reading"
+        let stale = failure.map { ". Last reading \(credit.measuredAt.formatted()). \($0.headline). \($0.remedy)" } ?? ""
+        let balance = credit.money(credit.balance)
+        var rows = [Row(id: "claude.console.balance", vendor: .claude, title: Self.consoleBalanceTitle(credit.organization),
+                        tag: tag, figure: balance, tone: credit.balance < 0 ? .negative : .normal,
+                        spoken: "Claude Console total API credit balance\(name), \(balance)\(stale)")]
+        if let grant = credit.subscriptionGrant(at: now) {
+            let remaining = credit.money(grant.remaining)
+            let used = NSDecimalNumber(decimal: (grant.original - grant.remaining) / grant.original).doubleValue
+            let length = grant.grantedAt.flatMap { start -> TimeInterval? in
+                guard start <= now, start < grant.expiresAt else { return nil }
+                return grant.expiresAt.timeIntervalSince(start)
+            }
+            let pace = length.flatMap { DualBarMetrics.proRataPace(resetsAt: grant.expiresAt, windowLength: $0, now: now) }
+            let meter = DualBarMetrics(primaryFraction: used, expectedPaceFraction: pace, label: "MO",
+                                       resetsAt: grant.expiresAt, windowLength: length)
+            var format = Date.FormatStyle(date: .abbreviated, time: .omitted)
+            format.timeZone = TimeZone(secondsFromGMT: 0)!
+            let detail = "of \(credit.money(grant.original)) · Expires \(grant.expiresAt.formatted(format)) UTC"
+            rows.append(Row(id: "claude.console.subscription-grant", vendor: .claude,
+                            title: "Claude Console subscription API grant", tag: tag,
+                            statusNote: failure == nil ? nil : "Last reading", detail: detail,
+                            figure: "\(remaining) left", figureRole: "left",
+                            tone: used >= QuotaSnapshot.exhaustionThreshold ? .exhausted : .normal,
+                            meter: .credit(meter),
+                            spoken: "Claude Console subscription API grant\(name), \(GlancePresentation.usedPercentSpoken(used)) used, \(remaining) left \(detail)\(stale)"))
+        }
+        return rows
     }
 
     /// The name a credit row leads with. ChatGPT, not Codex: the credits

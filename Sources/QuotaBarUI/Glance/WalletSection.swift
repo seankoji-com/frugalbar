@@ -389,8 +389,8 @@ private struct WalletRowView: View {
             // stack of captions. The role is still spoken and in the
             // tooltip (`row.spoken`, `spokenLabel`), so a remaining count
             // and a grant stay distinguishable without being drawn.
-            if row.meter == nil {
-                Text(row.figure ?? "")
+            if row.meter == nil, let figure = row.figure {
+                Text(figure)
                     .font(.system(size: 12, weight: .semibold).monospacedDigit())
                     .foregroundStyle(color(row.tone))
                     .lineLimit(1)
@@ -435,30 +435,35 @@ private struct WalletRowView: View {
             // to its glyph when it does not, so an account name is never cut
             // to make room for "CONFIGURED". The tooltip and spoken label
             // always carry the word.
-            if let note = row.statusNote {
-                VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
+                if let note = row.statusNote {
                     title(lineLimit: nil)
-                    Text(note)
-                        .font(.system(size: 10))
-                        .foregroundStyle(Theme.outline)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        title(lineLimit: 1).fixedSize()
-                        if let tag = row.tag { tagCapsule { Text(tag.uppercased()) } }
-                    }
-                    HStack(alignment: .top, spacing: 6) {
-                        title(lineLimit: nil)
-                        if let tag = row.tag {
-                            tagCapsule { Image(systemName: Self.glyph(for: tag)) }
-                                .padding(.top, 1)
+                    detailText(note)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            title(lineLimit: 1).fixedSize()
+                            if let tag = row.tag { tagCapsule { Text(tag.uppercased()) } }
+                        }
+                        HStack(alignment: .top, spacing: 6) {
+                            title(lineLimit: nil)
+                            if let tag = row.tag {
+                                tagCapsule { Image(systemName: Self.glyph(for: tag)) }
+                                    .padding(.top, 1)
+                            }
                         }
                     }
                 }
+                if let detail = row.detail { detailText(detail) }
             }
         }
+    }
+
+    private func detailText(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10))
+            .foregroundStyle(Theme.outline)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func title(lineLimit: Int?) -> some View {

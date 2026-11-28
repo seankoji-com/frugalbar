@@ -249,9 +249,12 @@ public struct PopoverRootView: View {
         // included, under the provider it belongs to.
         let glance = GlancePresentation(snapshots: store.snapshots, now: now, serviceOrder: order)
         let grant = CredentialStore.hiddenProviders.contains(.gemini) ? nil : store.googleDeveloperGrants
+        let console = store.claudeConsole.flatMap { $0.isEnabled ? $0 : nil }
         let wallet = WalletPresentation(snapshots: glance.walletSnapshots, now: now,
                                         googleAccount: grant?.account, googleGrant: grant?.reading,
-                                        googleFailure: grant?.failure, googleIsReading: grant?.isReading ?? false)
+                                        googleFailure: grant?.failure, googleIsReading: grant?.isReading ?? false,
+                                        console: console?.reading, consoleOrganization: console?.organization,
+                                        consoleFailure: console?.failure)
         return VStack(spacing: Theme.sectionGap) {
             ProviderGridView(
                 presentation: grid,
