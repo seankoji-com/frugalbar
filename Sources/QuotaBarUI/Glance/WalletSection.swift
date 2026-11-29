@@ -155,6 +155,10 @@ struct WalletSection: View {
 
     @State private var figureColumnWidth: CGFloat = 0
 
+    private var minimumMeterWidth: CGFloat {
+        presentation.rows.contains { $0.snapshotID.isEmpty && $0.meter != nil } ? 150 : 0
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             GlanceSectionHeader(title: "Wallet")
@@ -170,6 +174,7 @@ struct WalletSection: View {
                             trendIsCarriedOver: trendIsCarriedOver,
                             now: now,
                             figureColumnWidth: figureColumnWidth,
+                            minimumMeterWidth: minimumMeterWidth,
                             onSelect: { onSelect(row.snapshotID, row.balanceSeriesID) }
                         )
                     }
@@ -190,12 +195,9 @@ private struct WalletFigureWidthKey: PreferenceKey {
 }
 
 /// A Wallet line's meter, in the provider rows' anatomy: the bar, then one
-/// caption line under it. All four kinds share that anatomy (owner, 26 Nov
-/// 2026): the same informational blue, the same "MO 14%" label with no "used"
-/// suffix, the same even-use tick, and the line's figure between the percentage
-/// and the countdown. A credit's bar is `UsageBar`; a time-only meter is built
-/// from the elapsed share of the calendar month, where even use *is* the
-/// elapsed share.
+/// caption line under it. The figure sits between the percentage and the
+/// countdown. A credit's bar shows the used share. A time-only meter shows
+/// elapsed billing time.
 ///
 /// The figure sits on the caption row in that caption's size: with the figure
 /// column vacated the bar runs to the card's edge, so a 180pt track shows the
@@ -207,6 +209,8 @@ private struct WalletMeterCell: View {
     let figure: String?
     let figureColor: Color
     let now: Date
+    let sharesFigureWidth: Bool
+    let isCarriedOver: Bool
     private let trackHeight: CGFloat = 3
     /// Every Wallet meter is informational: a credit column in green, amber and
     /// coral read as four different verdicts, and the Wallet is not a ranking.
@@ -222,17 +226,18 @@ private struct WalletMeterCell: View {
             if window.isSpent {
                 VStack(alignment: .leading, spacing: 3) {
                     SpentTrack()
+                        .opacity(isCarriedOver ? UsageBar.dimmedOpacity : 1)
                         .frame(height: trackHeight)
-                    caption("MO 100%", reset: reset, color: Theme.error, size: 10)
+                    caption("MO 100%", reset: reset, color: isCarriedOver ? Theme.outline : Theme.error, size: 10)
                 }
             } else if let used = window.used {
                 VStack(alignment: .leading, spacing: 3) {
-                    UsageBar(window: window, height: trackHeight, fill: meterColor)
+                    UsageBar(window: window, height: trackHeight, dimmed: isCarriedOver, fill: meterColor)
                     caption("MO \(GlancePresentation.usedPercentText(used))",
-                            reset: reset, color: meterColor, size: 10)
+                            reset: reset, color: isCarriedOver ? Theme.outline : meterColor, size: 10)
                 }
             }
-        case .elapsed(let fraction, let countdown, let resetsAt, let windowLength):
+        case .elapsed(let fraction, let countdown, let resetsAt, let windowLength, let label):
             let elapsed = min(max(fraction, 0), 1)
             // No spend was published for a time-only meter, so it carries no
             // fill — an empty tinted track would read as "nothing used". What is
@@ -246,7 +251,7 @@ private struct WalletMeterCell: View {
             VStack(alignment: .leading, spacing: 3) {
                 UsageBar(window: GlancePresentation.window(for: monthly, now: now),
                          height: trackHeight, fill: meterColor)
-                caption("MO \(Int((elapsed * 100).rounded()))%",
+                caption(label ?? "MO \(Int((elapsed * 100).rounded()))%",
                         reset: countdown, color: meterColor, size: 9.5)
             }
         }
@@ -277,16 +282,20 @@ private struct WalletMeterCell: View {
     @ViewBuilder
     private func figureText(size: CGFloat) -> some View {
         if let figure {
-            Text(figure)
+            let amount = Text(figure)
                 .font(.system(size: size, weight: .semibold).monospacedDigit())
                 .foregroundStyle(figureColor)
                 .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .background(
-                    GeometryReader { proxy in
-                        Color.clear.preference(key: WalletFigureWidthKey.self, value: proxy.size.width)
+            if sharesFigureWidth {
+                amount.fixedSize(horizontal: true, vertical: false)
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear.preference(key: WalletFigureWidthKey.self, value: proxy.size.width)
+                        }
                     }
-                )
+            } else {
+                amount.minimumScaleFactor(0.65)
+            }
         }
     }
 }
@@ -307,6 +316,7 @@ private struct WalletRowView: View {
     let trendIsCarriedOver: Bool
     let now: Date
     let figureColumnWidth: CGFloat
+    let minimumMeterWidth: CGFloat
     let onSelect: () -> Void
 
     @State private var isHovered = false
@@ -320,70 +330,86 @@ private struct WalletRowView: View {
     /// ("Claude Extra usage · Ops") keeps one line (at 92pt it wrapped).
     private let meterWidth: CGFloat = 84
 
+    private var isCarriedOver: Bool { row.statusNote != nil && row.tag == "last reading" }
+
     var body: some View {
-        Button(action: onSelect) {
-            HStack(spacing: 8) {
-                nameCell
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let meter = row.meter {
-                    // The meter takes the vacated figure column and runs to the
-                    // card's edge; its figure is drawn in the caption between
-                    // the used share and the countdown (owner, 26 Nov 2026).
-                    WalletMeterCell(meter: meter, figure: row.figure,
-                                    figureColor: color(row.tone), now: now)
-                        .frame(width: meterWidth + (figureColumnWidth > 0 ? 8 + figureColumnWidth : 0))
-                } else if let trend {
-                    // A trend kept from an earlier read recedes and wears the
-                    // carried-over clock, so it is not taken for fresh evidence.
-                    HStack(spacing: 3) {
-                        if trendIsCarriedOver {
-                            Image(systemName: "clock.arrow.circlepath")
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundStyle(Theme.tertiary)
-                        }
-                        BalanceSparklineView(presentation: trend)
-                            .opacity(trendIsCarriedOver ? 0.45 : 1)
+        if row.snapshotID.isEmpty {
+            rowContent
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spokenLabel)
+                .help(spokenLabel)
+        } else {
+            Button(action: onSelect) { rowContent }
+                .buttonStyle(.plain)
+                .onHover { isHovered = $0 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spokenLabel)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Open usage details")
+                .help(spokenLabel)
+        }
+    }
+
+    private var rowContent: some View {
+        HStack(spacing: 8) {
+            nameCell
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let meter = row.meter {
+                // The meter takes the vacated figure column and runs to the
+                // card's edge; its figure is drawn in the caption between
+                // the used share and the countdown (owner, 26 Nov 2026).
+                WalletMeterCell(meter: meter, figure: row.figure,
+                                figureColor: isCarriedOver ? Theme.outline : color(row.tone),
+                                now: now, sharesFigureWidth: !row.snapshotID.isEmpty, isCarriedOver: isCarriedOver)
+                    .frame(width: max(minimumMeterWidth,
+                                      meterWidth + (figureColumnWidth > 0 ? 8 + figureColumnWidth : 0)))
+            } else if let trend {
+                // A trend kept from an earlier read recedes and wears the
+                // carried-over clock, so it is not taken for fresh evidence.
+                HStack(spacing: 3) {
+                    if trendIsCarriedOver {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(Theme.tertiary)
                     }
-                    .frame(width: meterWidth)
+                    BalanceSparklineView(presentation: trend)
+                        .opacity(trendIsCarriedOver ? 0.45 : 1)
                 }
-                // A line with neither a meter nor a trend draws nothing in the
-                // meter column, so the name takes that width instead of leaving
-                // it empty: a ticket line ("Claude Fable reset ticket ·
-                // Primary") was squeezed into three broken lines beside a blank
-                // column (owner, 26 Nov 2026). The shared figure column is
-                // measured separately, so every amount still ends together.
-                // The amount alone (owner, 26 Nov 2026): the role word under it
-                // ("left", "grant", "credit", "cap") was a second line of 9.5pt
-                // text on every line of the Wallet, and the rows read as a
-                // stack of captions. The role is still spoken and in the
-                // tooltip (`row.spoken`, `spokenLabel`), so a remaining count
-                // and a grant stay distinguishable without being drawn.
-                if row.meter == nil {
-                    Text(row.figure ?? "")
-                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(color(row.tone))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .background(
+                .frame(width: meterWidth)
+            }
+            // A line with neither a meter nor a trend draws nothing in the
+            // meter column, so the name takes that width instead of leaving
+            // it empty: a ticket line ("Claude Fable reset ticket ·
+            // Primary") was squeezed into three broken lines beside a blank
+            // column (owner, 26 Nov 2026). The shared figure column is
+            // measured separately, so every amount still ends together.
+            // The amount alone (owner, 26 Nov 2026): the role word under it
+            // ("left", "grant", "credit", "cap") was a second line of 9.5pt
+            // text on every line of the Wallet, and the rows read as a
+            // stack of captions. The role is still spoken and in the
+            // tooltip (`row.spoken`, `spokenLabel`), so a remaining count
+            // and a grant stay distinguishable without being drawn.
+            if row.meter == nil, let figure = row.figure {
+                Text(figure)
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(color(row.tone))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .background {
+                        if !row.snapshotID.isEmpty {
                             GeometryReader { proxy in
                                 Color.clear.preference(key: WalletFigureWidthKey.self, value: proxy.size.width)
                             }
-                        )
-                        .frame(minWidth: figureColumnWidth > 0 ? figureColumnWidth : nil, alignment: .trailing)
-                }
+                        }
+                    }
+                    .frame(minWidth: !row.snapshotID.isEmpty && figureColumnWidth > 0 ? figureColumnWidth : nil,
+                           alignment: .trailing)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8.5)
-            .background(isHovered ? Theme.rowHover : Color.clear)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spokenLabel)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Open usage details")
-        .help(spokenLabel)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8.5)
+        .background(isHovered ? Theme.rowHover : Color.clear)
+        .contentShape(Rectangle())
     }
 
     /// The line's own words plus the drawn strip's direction and when it was
@@ -409,20 +435,35 @@ private struct WalletRowView: View {
             // to its glyph when it does not, so an account name is never cut
             // to make room for "CONFIGURED". The tooltip and spoken label
             // always carry the word.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    title(lineLimit: 1).fixedSize()
-                    if let tag = row.tag { tagCapsule { Text(tag.uppercased()) } }
-                }
-                HStack(alignment: .top, spacing: 6) {
+            VStack(alignment: .leading, spacing: 3) {
+                if let note = row.statusNote {
                     title(lineLimit: nil)
-                    if let tag = row.tag {
-                        tagCapsule { Image(systemName: Self.glyph(for: tag)) }
-                            .padding(.top, 1)
+                    detailText(note)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            title(lineLimit: 1).fixedSize()
+                            if let tag = row.tag { tagCapsule { Text(tag.uppercased()) } }
+                        }
+                        HStack(alignment: .top, spacing: 6) {
+                            title(lineLimit: nil)
+                            if let tag = row.tag {
+                                tagCapsule { Image(systemName: Self.glyph(for: tag)) }
+                                    .padding(.top, 1)
+                            }
+                        }
                     }
                 }
+                if let detail = row.detail { detailText(detail) }
             }
         }
+    }
+
+    private func detailText(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10))
+            .foregroundStyle(Theme.outline)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func title(lineLimit: Int?) -> some View {

@@ -13,8 +13,9 @@ const messages = [];
 function XMLHttpRequest() {}
 XMLHttpRequest.prototype.open = function () {};
 const headersRead = [];
-const response = (url, body, type = 'application/json') => ({
+const response = (url, body, type = 'application/json', ok = true) => ({
   url,
+  ok,
   headers: {
     get: name => {
       headersRead.push(name);
@@ -27,7 +28,9 @@ const window = {
   fetch: async response => response,
   webkit: { messageHandlers: { openAIMonthlyCredit: { postMessage: body => messages.push(body) } } },
 };
-vm.runInNewContext(observer, { window, XMLHttpRequest });
+vm.runInNewContext(observer, {
+  window, XMLHttpRequest, URL, location: { href: 'https://platform.openai.com/settings/organization/billing/credit-grants' },
+});
 
 const payload = {
   object: 'credit_summary',
@@ -68,6 +71,8 @@ assert.deepEqual(headersRead, ['content-type'], 'only the content type may be in
 await window.fetch('https://api.openai.com/v1/models');
 await window.fetch(response(endpoint, payload, 'text/html'));
 await window.fetch(response('https://api.openai.com/dashboard/credit', payload));
+await window.fetch(response('https://api.openai.example/dashboard/billing/credit_grants', payload));
+await window.fetch(response(endpoint, payload, 'application/json', false));
 assert.equal(messages.length, 1);
 
 // An empty summary is still forwarded: it is how a vanished grant clears the
@@ -76,9 +81,14 @@ await window.fetch(response(endpoint, { object: 'credit_summary' }));
 assert.equal(messages.length, 2);
 assert.deepEqual(JSON.parse(messages[1].payload), { grants: [] });
 
+await window.fetch(response(endpoint, { data: { grants: [] } }));
+assert.equal(messages.length, 3);
+assert.deepEqual(JSON.parse(messages[2].payload), { grants: [] });
+await window.fetch(response(endpoint, { object: 'credit_summary', grants: 'malformed' }));
+
 // A page route (HTML) is never mistaken for the grants response.
 await window.fetch(response('https://platform.openai.com/settings/organization/billing/credit-grants',
   payload, 'text/html'));
-assert.equal(messages.length, 2);
+assert.equal(messages.length, 3);
 
 console.log('Production OpenAI billing observer passed: generation, projection, field minimization, URL and content-type filters');

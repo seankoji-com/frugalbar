@@ -106,6 +106,7 @@ struct ProviderGridView: View {
                         summaryCell(only.1, column: only.0,
                                     coverage: group.coverage(for: only.0),
                                     spent: group.spentCount(for: only.0),
+                                    availability: group.inactiveWindowAvailability(for: only.0),
                                     stale: group.pools.count == 1 && group.pools[0].isStale,
                                     dimmed: group.pools.count == 1 && !group.pools[0].isCurrent)
                     } else {
@@ -113,6 +114,7 @@ struct ProviderGridView: View {
                             if let summary = group.summary(for: column) {
                                 summaryCell(summary, column: column, coverage: group.coverage(for: column),
                                             spent: group.spentCount(for: column),
+                                            availability: group.inactiveWindowAvailability(for: column),
                                             stale: group.pools.count == 1 && group.pools[0].isStale,
                                             dimmed: group.pools.count == 1 && !group.pools[0].isCurrent)
                             }
@@ -388,6 +390,7 @@ struct ProviderGridView: View {
                 let spent = group.spentCount(for: column)
                 result = "\(GlancePresentation.usedPercentSpoken(1 - remaining)) used across \(reported) of \(count) pools"
                     + (spent > 0 ? ", \(spent) of them spent" : "")
+                    + group.inactiveWindowAvailability(for: column)
                 reset = nil
             case .spent(let next, let exhausted, let blocked):
                 result = exhausted && !blocked ? "all spent" : "all blocked or spent"
@@ -411,7 +414,8 @@ struct ProviderGridView: View {
 
     @ViewBuilder
     private func summaryCell(_ summary: ProviderGridPresentation.Summary, column: WindowColumn,
-                             coverage: [Bool], spent: Int, stale: Bool, dimmed: Bool = false) -> some View {
+                             coverage: [Bool], spent: Int, availability: String, stale: Bool,
+                             dimmed: Bool = false) -> some View {
         switch summary {
         case .window(let window):
             windowCell(window, label: column.label, stale: stale, dimmed: dimmed || stale)
@@ -439,7 +443,7 @@ struct ProviderGridView: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(column.spokenName): \(GlancePresentation.usedPercentSpoken(1 - remaining)) used across \(reported) of \(count) pools"
-                + (spent > 0 ? ", \(spent) of them spent" : ""))
+                + (spent > 0 ? ", \(spent) of them spent" : "") + availability)
         }
     }
 

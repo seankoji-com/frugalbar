@@ -32,7 +32,7 @@ public struct MonthlyCreditBarPresentation: Equatable, Sendable {
     public let spoken: String
 
     public init(credit: ClaudeMonthlyCredit, now: Date, calendar: Calendar = .current) {
-        self.title = "API credit"
+        self.title = "API Credit"
         let amount = MoneyText.format(credit.amountUSD, code: "USD")
         self.amountText = amount
         self.isStale = credit.refreshFailed
@@ -64,7 +64,7 @@ public struct MonthlyCreditBarPresentation: Equatable, Sendable {
         self.percentText = elapsed.map { "\(Int(($0 * 100).rounded()))%" }
         self.countdown = countdown
 
-        var parts = ["\(amount) monthly credit"]
+        var parts = ["\(amount) monthly API grant", "remaining API credit unavailable"]
         if let percentText = self.percentText {
             parts.append("\(percentText) of the billing month elapsed")
         }

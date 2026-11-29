@@ -122,7 +122,13 @@ public struct PopoverRootView: View {
                     }
                 },
                 onQuit: { NSApp.terminate(nil) },
-                onRefresh: { Task { await store.forceRefresh(allowInteractiveUnlock: true) } },
+                onRefresh: {
+                    Task {
+                        async let grant: Void? = store.googleDeveloperGrants?.refresh(force: true)
+                        await store.forceRefresh(allowInteractiveUnlock: true)
+                        _ = await grant
+                    }
+                },
                 eventCount: EventsPresentation.popoverEvents(store.recentEvents).count,
                 eventsReadFailed: store.recentEventsReadFailed,
                 eventsNotYetRead: !store.recentEventsLoaded && !store.recentEventsReadFailed
@@ -242,7 +248,13 @@ public struct PopoverRootView: View {
         // Every credit and balance, direct balances (OpenRouter, DeepSeek)
         // included, under the provider it belongs to.
         let glance = GlancePresentation(snapshots: store.snapshots, now: now, serviceOrder: order)
-        let wallet = WalletPresentation(snapshots: glance.walletSnapshots, now: now)
+        let grant = CredentialStore.hiddenProviders.contains(.gemini) ? nil : store.googleDeveloperGrants
+        let console = store.claudeConsole.flatMap { $0.isEnabled ? $0 : nil }
+        let wallet = WalletPresentation(snapshots: glance.walletSnapshots, now: now,
+                                        googleAccount: grant?.account, googleGrant: grant?.reading,
+                                        googleFailure: grant?.failure, googleIsReading: grant?.isReading ?? false,
+                                        console: console?.reading, consoleOrganization: console?.organization,
+                                        consoleFailure: console?.failure)
         return VStack(spacing: Theme.sectionGap) {
             ProviderGridView(
                 presentation: grid,
@@ -303,7 +315,7 @@ public struct PopoverRootView: View {
             // placeholders survive the read but neither Subscriptions nor the
             // Wallet draws them, and checking `snapshots.isEmpty` alone left a
             // first-time user with a footer and no way forward.
-            if store.snapshots.isEmpty || (grid.groups.isEmpty && wallet.rows.isEmpty) {
+            if grid.groups.isEmpty && wallet.rows.isEmpty {
                 if store.hasLoaded {
                     // Loaded, and nothing to draw: every provider is hidden or
                     // none is set up, so say how to fix that.

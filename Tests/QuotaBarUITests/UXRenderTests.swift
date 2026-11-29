@@ -11,6 +11,41 @@ import WebKit
 @Suite("UX renders", .enabled(if: ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"] != nil))
 @MainActor
 struct UXRenderTests {
+    @Test func renderGoogleDeveloperGrant() async throws {
+        let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let now = GlanceFixtures.now
+        let account = GoogleDeveloperGrant.Account(email: "grant@example.test", billingID: "000000-AAAAAA-BBBBBB")
+        let grant = GoogleDeveloperGrant(account: account, currency: "AUD", total: 14, remaining: 8.25,
+                                         expiresAt: now.addingTimeInterval(86_400))
+        let snapshots = GlancePresentation(snapshots: GlanceFixtures.batchWithWallet, now: now).walletSnapshots
+        for (name, failure) in [
+            ("wallet-google-grant", nil as GoogleDeveloperGrant.Failure?),
+            ("wallet-google-grant-account-changed", .wrongAccount),
+            ("wallet-google-grant-last-reading", .offline),
+        ] {
+            let wallet = WalletPresentation(snapshots: snapshots, now: now, googleAccount: account,
+                                            googleGrant: grant, googleFailure: failure)
+            try await save(WalletSection(presentation: wallet, now: now)
+                .padding(Theme.edgeMargin).frame(width: PopoverRootView.popoverWidth).background(Theme.surface),
+                name: name, directory: directory)
+        }
+        let stale = try renderedText("wallet-google-grant-last-reading", directory: directory)
+        #expect(stale.contains { $0.contains("Last reading") }, "\(stale)")
+        let changed = try renderedText("wallet-google-grant-account-changed", directory: directory)
+        #expect(changed.contains { $0.contains("Reconnect in Settings") }, "\(changed)")
+        let eur = GoogleDeveloperGrant(account: account, currency: "EUR", total: 300, remaining: 125,
+                                       expiresAt: now.addingTimeInterval(14 * 86_400))
+        let longAmountWallet = WalletPresentation(snapshots: snapshots, now: now, googleAccount: account,
+                                                  googleGrant: eur)
+        try await save(WalletSection(presentation: longAmountWallet, now: now)
+            .padding(Theme.edgeMargin).frame(width: PopoverRootView.popoverWidth).background(Theme.surface),
+            name: "wallet-google-grant-long-amount", directory: directory)
+        try await save(Form { GoogleDeveloperGrantSettings(session: .shared) }
+            .formStyle(.grouped).frame(width: 520, height: 190),
+            name: "settings-google-grant-disconnected", directory: directory)
+    }
+
     /// Design B avatars, the single spent red across Command Code and OpenCode
     /// Go, a named Claude row carrying the linked monthly credit, and an
     /// two OpenDesign Go workspace rows.
@@ -342,6 +377,63 @@ struct UXRenderTests {
         .background(Theme.surface), name: "provider-grid-gemini-wallet", directory: directory)
     }
 
+    @Test func renderClaudeInactiveFiveHourWindow() async throws {
+        let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let primary = GlanceFixtures.claudeWithInactiveFiveHourWindow
+        let secondary = GlanceFixtures.claude(GlanceFixtures.secondary, [
+            GlanceFixtures.bar("5H", 1, resetsInHours: 3, windowHours: 5),
+            GlanceFixtures.bar("WK", 0.55, resetsInHours: 120, windowHours: 168),
+        ])
+        let agy = [GlanceFixtures.burner, GlanceFixtures.account2].map { account in
+            GlanceFixtures.agy(.antigravityClaude, account, [
+                GlanceFixtures.bar("WK", 1, resetsInHours: 96, windowHours: 168),
+            ])
+        }
+        let grid = ProviderGridPresentation(snapshots: [primary, secondary] + agy,
+                                            serviceOrder: [.claude], now: GlanceFixtures.now)
+        try await save(ProviderGridView(presentation: grid, expanded: .claude)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(Theme.edgeMargin).frame(width: PopoverRootView.popoverWidth)
+            .background(Theme.surface), name: "claude-inactive-five-hour", directory: directory)
+    }
+
+    @Test func renderOpenAIGrantWallet() async throws {
+        let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let now = GlanceFixtures.now
+        var snapshot = try #require(GlanceFixtures.batchWithWallet.first { $0.vendorId == .openai })
+        snapshot.openAIMonthlyCredit = nil
+        snapshot.openAIMonthlyCreditStatus = .noCurrentGrant
+        let wallet = WalletPresentation(snapshots: [snapshot], now: now)
+        try await save(WalletSection(presentation: wallet, now: now)
+            .padding(Theme.edgeMargin).frame(width: PopoverRootView.popoverWidth)
+            .background(Theme.surface), name: "wallet-openai-no-current-grant", directory: directory)
+        let text = try renderedText("wallet-openai-no-current-grant", directory: directory)
+        #expect(text.contains { $0.contains("No current monthly grant") }, "\(text)")
+    }
+
+    @Test func renderClaudeGrantWallet() async throws {
+        let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]!)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let now = GlanceFixtures.now
+
+        var snapshots = GlanceFixtures.batchWithWallet
+        let primary = try #require(snapshots.firstIndex { $0.claudeAccount?.id == GlanceFixtures.primary.id })
+        snapshots[primary].scopedBars = []
+        let grants = WalletPresentation(snapshots: snapshots, now: now)
+        try await save(WalletSection(presentation: grants, now: now)
+            .padding(Theme.edgeMargin)
+            .frame(width: PopoverRootView.popoverWidth)
+            .background(Theme.surface), name: "wallet-claude-grant", directory: directory)
+        let grantText = try renderedText("wallet-claude-grant", directory: directory)
+        #expect(grantText.filter { $0 == "API Credit" }.count == 2, "\(grantText)")
+        #expect(grantText.contains { $0.contains("Fable reset") }, "\(grantText)")
+        #expect(grantText.contains { $0.contains("Bonus Credit") }, "\(grantText)")
+        #expect(grantText.contains { $0.contains("$200.00 grant") }, "\(grantText)")
+        #expect(grantText.contains { $0.contains("14% elapsed") }, "\(grantText)")
+    }
+
     /// Three states v0.32.0's review checked by reading code only: the Gemini
     /// group expanded with each row naming its route, Wallet tags at full
     /// width beside their glyph-only form, and a spent Wallet credit bar.
@@ -416,7 +508,7 @@ struct UXRenderTests {
         let tagged = WalletPresentation(
             snapshots: [plainGemini, midGemini, longGemini, staleBalance, midStale, staleClaude], now: now)
         #expect(tagged.rows.map(\.title) == [
-            "Gemini API cap", "Gemini API cap · Research", "Gemini API cap · research-burner-account@example.com",
+            "API Credit", "API Credit · Research", "API Credit · research-burner-account@example.com",
             "OpenRouter", "Claude Extra usage · Ops", "Claude Extra usage · Platform Engineering Shared Seat",
         ])
         // No CONFIGURED tag any more (owner, 26 Nov 2026): a typed figure's line

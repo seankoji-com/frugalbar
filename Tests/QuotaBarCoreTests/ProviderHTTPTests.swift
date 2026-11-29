@@ -2559,6 +2559,7 @@ struct ProviderHTTPTests {
             try await ClaudeQuotaProvider(apiKey: "oauth-token").fetchSnapshot()
         }
         #expect(snap.row1 == nil)
+        #expect(!snap.claudeFiveHourInactive)
         #expect(snap.row2?.primaryFraction == 0.20)
         #expect(snap.status == .measured(.none))
 
@@ -2595,6 +2596,7 @@ struct ProviderHTTPTests {
         }
 
         #expect(snap.row1 == nil)
+        #expect(snap.claudeFiveHourInactive)
         #expect(snap.row2?.primaryFraction == 0.57)
         #expect(snap.scopedBars.count == 1)
         let fable = try #require(snap.scopedBars.first)
@@ -2607,6 +2609,14 @@ struct ProviderHTTPTests {
         #expect(snap.isQuotaExhausted == false)
         #expect(snap.status == .measured(.none))
         #expect(snap.badgeText == "43% left")
+    }
+
+    @Test("Claude does not infer an inactive five-hour window from an omitted field")
+    func claudeOmittedFiveHourWindow() throws {
+        let body = Data(#"{"seven_day":{"utilization":20}}"#.utf8)
+        let payload = try JSONDecoder().decode(ClaudeOAuthUsageResponse.self, from: body)
+        #expect(payload.fiveHour == nil)
+        #expect(!payload.fiveHourInactive)
     }
 
     /// `percent` is the vendor's own 0…100 figure. Reading it with the flat

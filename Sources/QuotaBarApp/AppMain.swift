@@ -124,7 +124,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return nil
                 }
             },
-            activityStatusLoader: { await aEngine.status() }
+            activityStatusLoader: { await aEngine.status() },
+            googleDeveloperGrants: .shared,
+            claudeConsole: ClaudeConsoleCreditMonitor()
         )
         // Seven days of surfaced events, the window the export reads.
         self.sync = SyncController.makeIfAvailable(eventsLoader: {

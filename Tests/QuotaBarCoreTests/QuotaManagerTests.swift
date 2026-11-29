@@ -916,8 +916,9 @@ struct QuotaManagerTests {
                     snapshot.openAIMonthlyCredit = updated
                     snapshot.openAIMonthlyCreditReadAt = now.addingTimeInterval(400)
                 } else {
-                    // A valid read that found no current grant clears the row.
+                    // A valid read clears the old amount and keeps the billing outcome.
                     snapshot.openAIMonthlyCredit = nil
+                    snapshot.openAIMonthlyCreditStatus = .noCurrentGrant
                     snapshot.openAIMonthlyCreditReadAt = now.addingTimeInterval(800)
                 }
                 return [SnapshotProvider(snapshot: snapshot)]
@@ -931,6 +932,7 @@ struct QuotaManagerTests {
         let third = await manager.forceRefresh()
         #expect(third["openai"]?.staleReading?.reason == .offline)
         #expect(third["openai"]?.openAIMonthlyCredit == nil)
+        #expect(third["openai"]?.openAIMonthlyCreditStatus == .noCurrentGrant)
     }
 
     @Test("a quota failure with no billing read keeps the last OpenAI monthly credit")

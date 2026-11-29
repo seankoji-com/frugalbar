@@ -91,7 +91,7 @@ struct SubscriptionCreditPlacementTests {
         // The entitlement belongs to the linked Console organisation and is
         // not the promo-credit pool, so it keeps its own line even when no
         // promo credit is published.
-        #expect(p.monthlyCredit?.title == "API credit")
+        #expect(p.monthlyCredit?.title == "API Credit")
         #expect(p.monthlyCredit?.amountText == "$123.45")
         #expect(p.monthlyCredit?.spoken.contains("next credit") == true)
         #expect(p.monthlyPromo == nil)
@@ -113,10 +113,11 @@ struct SubscriptionCreditPlacementTests {
             MetricRowPresentation(snapshot: snapshot, now: now).combinedAccessibilityLabel(
                 windows: nil, forecast: nil, creditsStale: false)
         }
-        #expect(!spoken(snapshot).contains("monthly credit"))
+        #expect(!spoken(snapshot).contains("monthly API grant"))
         snapshot.monthlyAPICredit = grant
         let current = spoken(snapshot)
-        #expect(current.contains("$123.45 monthly credit"))
+        #expect(current.contains("$123.45 monthly API grant"))
+        #expect(current.contains("remaining API credit unavailable"))
         #expect(current.contains("next credit"))
         snapshot.monthlyAPICredit?.refreshFailed = true
         #expect(spoken(snapshot).contains("stale monthly credit reading"))
@@ -134,7 +135,7 @@ struct SubscriptionCreditPlacementTests {
         // The cycle is the calendar month ending 15 Nov: 15 Oct–15 Nov is 31
         // days, and 11 Nov is 27 of them. This is elapsed time, never API
         // spend, which the linked payload does not publish.
-        #expect(meter.title == "API credit")
+        #expect(meter.title == "API Credit")
         #expect(meter.amountText == "$200.00")
         #expect(abs((meter.fraction ?? 0) - 27.0 / 31.0) < 0.001)
         #expect(meter.percentText == "87%")
@@ -149,7 +150,7 @@ struct SubscriptionCreditPlacementTests {
         let credit = try #require(try ClaudeMonthlyCredit.decode(Data(
             #"{"status":"linked","monthly_credit_usd":"200"}"#.utf8), now: now))
         let meter = MonthlyCreditBarPresentation(credit: credit, now: now)
-        #expect(meter.title == "API credit")
+        #expect(meter.title == "API Credit")
         #expect(meter.amountText == "$200.00")
         #expect(meter.fraction == nil)
         #expect(meter.percentText == nil)

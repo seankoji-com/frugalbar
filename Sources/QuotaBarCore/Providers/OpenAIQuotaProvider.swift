@@ -261,6 +261,7 @@ public final class OpenAIQuotaProvider: QuotaProvider, Sendable {
             snapshot.openAIMonthlyCredit = reading.credit
             snapshot.openAIMonthlyCreditReadAt = now
         }
+        snapshot.openAIMonthlyCreditStatus = reading.status
         return snapshot
     }
 

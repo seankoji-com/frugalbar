@@ -36,6 +36,11 @@ public struct GeminiAPICreditPresentation: Equatable, Sendable {
         /// its own track needs both (`WalletSection`).
         public let periodEnd: Date?
         public let periodLength: TimeInterval?
+        /// The account holder entered a spend this month at or above the
+        /// cap: Google refuses the key (429 "spending cap"), so the line is
+        /// drawn spent. Only ever the typed figure, and only in the month it
+        /// was saved; no figure means nothing is claimed.
+        public let isExhausted: Bool
         /// The whole line in words, for the row's one accessibility element
         /// and its tooltip. It says the fill is time and not spend.
         public let spoken: String
@@ -52,6 +57,7 @@ public struct GeminiAPICreditPresentation: Equatable, Sendable {
     public init?(credit: GeminiAPICredit, now: Date = Date(), calendar: Calendar = .current) {
         guard let budget = credit.monthlySpendCap.flatMap({
             Self.budget(cap: $0, currencyCode: credit.currencyCode,
+                        exhausted: Self.isExhausted(credit, now: now, calendar: calendar),
                         now: now, calendar: calendar)
         }) else { return nil }
         self.budget = budget
@@ -62,10 +68,18 @@ public struct GeminiAPICreditPresentation: Equatable, Sendable {
         ].joined(separator: ", ")
     }
 
+    /// Typed spend reached the typed cap, saved in the month being drawn.
+    static func isExhausted(_ credit: GeminiAPICredit, now: Date, calendar: Calendar) -> Bool {
+        guard let cap = credit.monthlySpendCap, let spend = credit.monthlySpend,
+              calendar.isDate(credit.configuredAt, equalTo: now, toGranularity: .month)
+        else { return false }
+        return spend >= cap
+    }
+
     /// The cap as a calendar-month meter. Returns nil when the month's bounds
     /// cannot be resolved.
     private static func budget(
-        cap: Decimal, currencyCode: String, now: Date, calendar: Calendar
+        cap: Decimal, currencyCode: String, exhausted: Bool, now: Date, calendar: Calendar
     ) -> Budget? {
         guard cap > 0, now.timeIntervalSince1970.isFinite else { return nil }
         let components = calendar.dateComponents([.year, .month], from: now)
@@ -97,10 +111,14 @@ public struct GeminiAPICreditPresentation: Equatable, Sendable {
         var parts = ["API credit \(amount)",
                      "\(percent)% of the calendar month elapsed"]
         if let dayPhrase { parts.append(dayPhrase) }
-        parts.append("not spend, the mark is where the calendar month has reached")
+        if exhausted {
+            parts.append("spend entered as reaching the cap, requests are refused until the month resets")
+        } else {
+            parts.append("not spend, the mark is where the calendar month has reached")
+        }
         return Budget(amountText: amount, fraction: fraction,
                       percentText: "\(percent)%", countdown: countdown,
-                      periodEnd: end, periodLength: length,
+                      periodEnd: end, periodLength: length, isExhausted: exhausted,
                       spoken: parts.joined(separator: ", "))
     }
 

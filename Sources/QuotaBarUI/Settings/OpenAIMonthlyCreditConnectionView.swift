@@ -9,17 +9,39 @@ struct OpenAIMonthlyCreditConnectionView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("OpenAI monthly API credit").font(.headline)
-            Text("Sign in to the OpenAI Platform, select the organization receiving the API credits, and open Billing → Credit grants. Leave the page open until its monthly grant appears. FrugalBar reads the grant amount, remaining amount and expiry, never your session token.")
+            Text("Sign in to the OpenAI Platform, select the organisation that receives the monthly API grant, and open Billing → Credit grants. Keep that page open until FrugalBar shows a balance or billing status.")
                 .font(.caption)
             OpenAICreditWebView()
             HStack {
-                Text("Your sign-in stays in this app's WebKit session.").font(.caption)
+                VStack(alignment: .leading, spacing: 3) {
+                    OpenAIMonthlyCreditStatusView()
+                    Text("Your sign-in stays in this app's WebKit session.").font(.caption)
+                }
                 Spacer()
                 Button("Done") { dismiss() }
             }
         }
         .padding(16)
         .frame(width: 800, height: 660)
+    }
+}
+
+struct OpenAIMonthlyCreditStatusView: View {
+    private let session = OpenAIMonthlyCreditSession.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if let credit = session.credit {
+                let amount = MoneyText.format(credit.remainingUSD, code: "USD")
+                Text("\(amount) left in the monthly API grant").font(.callout.weight(.semibold))
+                if credit.refreshFailed {
+                    Text("Last reading · the latest refresh failed").font(.caption)
+                }
+            } else if let status = session.status {
+                Text(status.label).font(.callout.weight(.semibold))
+                Text(status.detail).font(.caption)
+            }
+        }
     }
 }
 

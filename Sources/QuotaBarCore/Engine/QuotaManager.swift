@@ -253,6 +253,7 @@ public actor QuotaManager {
             guard let entry = cache[id] else { continue }
             var snapshot = entry.snapshot
             snapshot.openAIMonthlyCredit = nil
+            snapshot.openAIMonthlyCreditStatus = nil
             snapshot.openAIMonthlyCreditReadAt = nil
             cache[id] = CacheEntry(snapshot: snapshot, fetchedAt: entry.fetchedAt,
                 lastUserFetchAt: entry.lastUserFetchAt, vendorRetryAfter: entry.vendorRetryAfter)
@@ -971,6 +972,9 @@ public actor QuotaManager {
                 snap.monthlyAPICredit?.refreshFailed = true
                 snap.openAIMonthlyCredit = cache[id]?.snapshot.openAIMonthlyCredit
                 snap.openAIMonthlyCredit?.refreshFailed = true
+                if cache[id]?.snapshot.openAIMonthlyCreditStatus != nil {
+                    snap.openAIMonthlyCreditStatus = .readFailed
+                }
                 snap.openAIMonthlyCreditReadAt = cache[id]?.snapshot.openAIMonthlyCreditReadAt
             }
             if !acceptsMonthlyCredit { snap.monthlyAPICredit = nil }
@@ -978,6 +982,7 @@ public actor QuotaManager {
             // independent OpenAI grant, including one already read.
             if !acceptsOpenAIMonthlyCredit {
                 snap.openAIMonthlyCredit = nil
+                snap.openAIMonthlyCreditStatus = nil
                 snap.openAIMonthlyCreditReadAt = nil
             }
             // Keep the old cache entry's snapshot if a previously successful
@@ -1031,7 +1036,10 @@ public actor QuotaManager {
                 // the last known grant.
                 if let readAt = snap.openAIMonthlyCreditReadAt {
                     retained.openAIMonthlyCredit = snap.openAIMonthlyCredit
+                    retained.openAIMonthlyCreditStatus = snap.openAIMonthlyCreditStatus
                     retained.openAIMonthlyCreditReadAt = readAt
+                } else if retained.openAIMonthlyCredit == nil {
+                    retained.openAIMonthlyCreditStatus = snap.openAIMonthlyCreditStatus
                 }
                 displaySnapshot = retained
             } else {
@@ -1180,8 +1188,10 @@ public actor QuotaManager {
             // them flicker out whenever a hand-entered cycle row is attached.
             rebuilt.apiCredits = updated.apiCredits
             rebuilt.scopedBars = updated.scopedBars
+            rebuilt.claudeFiveHourInactive = updated.claudeFiveHourInactive
             rebuilt.monthlyAPICredit = updated.monthlyAPICredit
             rebuilt.openAIMonthlyCredit = updated.openAIMonthlyCredit
+            rebuilt.openAIMonthlyCreditStatus = updated.openAIMonthlyCreditStatus
             rebuilt.openAIMonthlyCreditReadAt = updated.openAIMonthlyCreditReadAt
             rebuilt.openAIAccountKey = updated.openAIAccountKey
             rebuilt.claudeAccount = updated.claudeAccount
@@ -1255,8 +1265,10 @@ public actor QuotaManager {
         )
         rebuilt.apiCredits = updated.apiCredits
         rebuilt.scopedBars = updated.scopedBars
+        rebuilt.claudeFiveHourInactive = updated.claudeFiveHourInactive
         rebuilt.monthlyAPICredit = updated.monthlyAPICredit
         rebuilt.openAIMonthlyCredit = updated.openAIMonthlyCredit
+        rebuilt.openAIMonthlyCreditStatus = updated.openAIMonthlyCreditStatus
         rebuilt.openAIMonthlyCreditReadAt = updated.openAIMonthlyCreditReadAt
         rebuilt.openAIAccountKey = updated.openAIAccountKey
         rebuilt.claudeAccount = updated.claudeAccount

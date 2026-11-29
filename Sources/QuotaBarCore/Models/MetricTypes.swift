@@ -610,12 +610,15 @@ public struct QuotaSnapshot: Sendable, Identifiable, Equatable {
     /// whole plan being spent. The popover draws these on their own line under
     /// the row and they take no part in any of that maths.
     public var scopedBars: [DualBarMetrics] = []
+    /// Claude reported no active five-hour session. This says nothing about a used fraction.
+    public var claudeFiveHourInactive = false
     /// Independently observed linked Console entitlement, with its own reading time.
     public var monthlyAPICredit: ClaudeMonthlyCredit? = nil
     /// Independently observed OpenAI API-organization monthly credit. Kept
     /// outside `apiCredits` so quota retention cannot erase it or label it
     /// with the quota poll's freshness; the field carries its own failure flag.
     public var openAIMonthlyCredit: OpenAIMonthlyCredit? = nil
+    public var openAIMonthlyCreditStatus: OpenAIMonthlyCreditStatus? = nil
     /// When the billing session completed a read this pass, even one that
     /// found no current grant. Nil means the session was not observed, so a
     /// failed quota poll must keep the previous grant rather than clear it.

@@ -448,6 +448,9 @@ public struct SettingsView: View {
         case .claude:
             ClaudeAccountSettingsView()
             claudeCreditSection
+            if let console = store?.claudeConsole {
+                ClaudeConsoleSettingsSection(monitor: console)
+            }
         case .openai:
             OpenAIAccountSettingsView(
                 accountKey: store?.snapshots.first(where: { $0.vendorId == .openai })?.openAIAccountKey
@@ -458,6 +461,9 @@ public struct SettingsView: View {
         case .gemini:
             AntigravityAccountSettingsView()
             googleConnectionSection
+            if let grantSession = store?.googleDeveloperGrants {
+                GoogleDeveloperGrantSettings(session: grantSession, isMonitoringEnabled: !hiddenProviders.contains(.gemini))
+            }
             Section("API billing") {
                 // One credit per Google account: each AI Studio key bills to
                 // its own Cloud Billing account (owner, 24 Nov 2026).
@@ -661,6 +667,7 @@ public struct SettingsView: View {
                 showOpenAIMonthlyCredit = true
             }
             if openAIMonthlyEnabled {
+                OpenAIMonthlyCreditStatusView()
                 Button("Disconnect OpenAI monthly credit") {
                     OpenAIMonthlyCreditSession.shared.disconnect()
                     openAIMonthlyEnabled = false

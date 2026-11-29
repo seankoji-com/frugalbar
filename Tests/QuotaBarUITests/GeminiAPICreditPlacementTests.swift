@@ -89,12 +89,37 @@ struct GeminiAPICreditPlacementTests {
         let b = try #require(GeminiAPICreditPresentation(
             credit: different, now: now, calendar: utc))
 
-        #expect(a.budget == b.budget)
+        #expect(a.budget.fraction == b.budget.fraction)
+        // An empty prepaid balance is not an exhausted cap.
+        #expect(!a.budget.isExhausted)
+        #expect(!b.budget.isExhausted)
         // A balance-derived fill would draw 100% at an empty balance; a
-        // cap-derived fill would ignore the month entirely.
+        // cap-derived fill would ignore the month entirely. Exhaustion is a
+        // separate flag, so `fraction` stays the elapsed share.
         let fraction = a.budget.fraction
         #expect(fraction != 1)
         #expect(abs(fraction - 0.5) > 0.1)
+    }
+
+    @Test("spend entered at the cap this month draws the cap line spent, in red")
+    func exhaustedBalanceDrawsSpent() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try #require(TimeZone(identifier: "UTC"))
+        let spent = try #require(GeminiAPICredit(
+            currencyCode: "AUD", monthlySpendCap: 14, monthlySpend: 14,
+            configuredAt: configuredAt))
+        let p = try #require(GeminiAPICreditPresentation(credit: spent, now: now, calendar: utc))
+        #expect(p.budget.isExhausted)
+        #expect(p.spoken.contains("reaching the cap"))
+        // A figure saved in an earlier month claims nothing now.
+        let later = ISO8601DateFormatter().date(from: "2026-12-02T01:00:00Z")!
+        let stale = try #require(GeminiAPICreditPresentation(credit: spent, now: later, calendar: utc))
+        #expect(!stale.budget.isExhausted)
+        // No spend entered claims nothing.
+        let unknown = try #require(GeminiAPICredit(
+            currencyCode: "AUD", monthlySpendCap: 14, configuredAt: configuredAt))
+        let q = try #require(GeminiAPICreditPresentation(credit: unknown, now: now, calendar: utc))
+        #expect(!q.budget.isExhausted)
     }
 
     @Test("a credit without a cap draws nothing and keeps its figures in Settings")
