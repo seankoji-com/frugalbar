@@ -158,12 +158,6 @@ struct RefuselessProviderTests {
         #expect(balance(of: snapshot) == Decimal(string: "50.25"))
     }
 
-    @Test("a quoted amount still decodes")
-    func quotedAmount() async throws {
-        let body = #"{"object":"credits","balance":"12.50","unit":"usd"}"#
-        #expect(balance(of: try await fetch(body: body)) == Decimal(string: "12.5"))
-    }
-
     @Test("a real zero balance is a measured zero, drawn critical — not an absence")
     func zeroIsAReading() async throws {
         let snapshot = try await fetch(body: #"{"object":"credits","balance":0,"unit":"usd"}"#)
@@ -209,6 +203,11 @@ struct RefuselessProviderTests {
             #"{"object":"credits","balance":null,"unit":"usd"}"#,
             #"{"object":"credits","balance":-1,"unit":"usd"}"#,
             #"{"object":"credits","balance":"not a number","unit":"usd"}"#,
+            // `Decimal(string:)` reads a numeric prefix, so these would have been
+            // saved as 1, 30 and 12.5: the documented type is a number.
+            #"{"object":"credits","balance":"1,234.50","unit":"usd"}"#,
+            #"{"object":"credits","balance":"30abc","unit":"usd"}"#,
+            #"{"object":"credits","balance":"12.50","unit":"usd"}"#,
             #"{"object":"credits","balance":true,"unit":"usd"}"#,
             "[]",
             "",
@@ -221,10 +220,25 @@ struct RefuselessProviderTests {
 
     // MARK: Failures
 
-    @Test("a 401 in the vendor's own error shape is a rejected credential")
-    func unauthorized() async throws {
-        let body = #"{"error":{"code":"invalid_key","message":"Invalid API key.","type":"authentication_error"}}"#
+    @Test("each documented 401 code is a rejected credential",
+          arguments: ["missing_api_key", "invalid_key_format", "invalid_key", "key_revoked", "key_expired"])
+    func unauthorized(code: String) async throws {
+        let body = #"{"error":{"code":"\#(code)","message":"x","type":"authentication_error"}}"#
         #expect(try await fetch(status: 401, body: body).status == .unavailable(.credentialRejected))
+    }
+
+    @Test("an error in the vendor's shape with no code or an unknown one is not a verdict on the key",
+          arguments: [
+            (401, #"{"error":{}}"#),
+            (403, #"{"error":{}}"#),
+            (401, #"{"error":{"code":"something_new","message":"x"}}"#),
+            (403, #"{"error":{"code":"something_new","message":"x"}}"#),
+            (401, #"{"error":{"code":null}}"#),
+          ])
+    func unrecognisedAuthErrorIsNotACredentialVerdict(status: Int, body: String) async throws {
+        let snapshot = try await fetch(status: status, body: body)
+        #expect(snapshot.status != .unavailable(.credentialRejected))
+        #expect(snapshot.status == .unavailable(.badResponse))
     }
 
     @Test("a 403 for an unusable account is not a credential verdict",
@@ -236,10 +250,10 @@ struct RefuselessProviderTests {
         #expect(snapshot.status == .unavailable(.unsupported(RefuselessProvider.accountCodes[code]!)))
     }
 
-    @Test("an unknown code in the vendor's 403 shape is still a key or account verdict")
-    func unknownForbiddenCode() async throws {
-        let body = #"{"error":{"code":"something_new","message":"x"}}"#
-        #expect(try await fetch(status: 403, body: body).status == .unavailable(.credentialRejected))
+    @Test("a JSON body that is not the vendor's error shape is a firewall's answer, not a verdict on the key")
+    func foreignJSONIsNotACredentialVerdict() async throws {
+        let snapshot = try await fetch(status: 403, body: #"{"message":"Forbidden"}"#)
+        #expect(snapshot.status == .unavailable(.unsupported(RefuselessProvider.webPageRemedy)))
     }
 
     @Test("Cloudflare's HTML 403 is a firewall, not a rejected key",

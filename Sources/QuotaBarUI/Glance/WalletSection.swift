@@ -235,6 +235,8 @@ enum WalletColumns {
     static let meterWidth: CGFloat = 84
     static let spacing: CGFloat = 8
     static let coordinateSpace = "wallet"
+    /// Room left of a trend for the carried-over clock: its glyph and a gap.
+    static let carriedOverGlyphSlot: CGFloat = 12
 
     /// The column a bar runs through: its own width plus the shared figure
     /// column it vacates.
@@ -434,6 +436,8 @@ private struct WalletRowView: View {
     private var rowContent: some View {
         HStack(spacing: 8) {
             nameCell
+                // Keeps the name clear of the carried-over clock beside the trend.
+                .padding(.trailing, drawsTrend && trendIsCarriedOver ? WalletColumns.carriedOverGlyphSlot : 0)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let meter = row.meter {
                 // The meter takes the vacated figure column and runs to the
@@ -450,20 +454,26 @@ private struct WalletRowView: View {
                 // It starts where every bar starts and ends just short of the
                 // figure, at the one width every trend shares (owner, 30 Nov
                 // 2026: it had been a 46pt stub in an 84pt frame).
-                HStack(spacing: 3) {
-                    if trendIsCarriedOver {
-                        Image(systemName: "clock.arrow.circlepath")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(Theme.tertiary)
+                //
+                // The report is on the chart itself, not its container: a chart
+                // left at a fixed width inside a wide frame must show. The
+                // carried-over clock hangs in the gap to the chart's left, so it
+                // takes no width from the chart: a retained trend keeps the bars'
+                // left edge and the same width as a fresh one.
+                BalanceSparklineView(presentation: trend, width: nil)
+                    .background { reportingFrame("trend:\(row.id)") }
+                    .opacity(trendIsCarriedOver ? 0.45 : 1)
+                    .frame(width: WalletColumns.trendWidth(meterColumn: meterColumnWidth,
+                                                           trendFigureColumn: trendFigureColumnWidth))
+                    .overlay(alignment: .leading) {
+                        if trendIsCarriedOver {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundStyle(Theme.tertiary)
+                                .fixedSize()
+                                .offset(x: -WalletColumns.carriedOverGlyphSlot)
+                        }
                     }
-                    // The report is on the chart itself, not its container: a
-                    // chart left at a fixed width inside a wide frame must show.
-                    BalanceSparklineView(presentation: trend, width: nil)
-                        .background { reportingFrame("trend:\(row.id)") }
-                        .opacity(trendIsCarriedOver ? 0.45 : 1)
-                }
-                .frame(width: WalletColumns.trendWidth(meterColumn: meterColumnWidth,
-                                                       trendFigureColumn: trendFigureColumnWidth))
             }
             // A line with neither a meter nor a trend draws nothing in the
             // meter column, so the name takes that width instead of leaving

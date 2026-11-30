@@ -413,14 +413,23 @@ under an account-credit label puts a key cap in the wrong place (the OpenRouter
 mistake again). The body must say `object == "credits"` and `unit == "usd"`; any
 other unit is `.badResponse`, never converted or assumed. A 401 or 403 is a
 verdict on the key or account only when the body is the vendor's own JSON error
-(`{"error":{"code":…}}`): the three documented 403 codes are account problems
-(`accountCodes`), not a key to retype. Cloudflare answered both a bare `curl` and
-this app's own User-Agent with an HTML "Attention Required" 403 on 30 Nov 2026,
-and reading that as `.credentialRejected` would send the owner to check a key that
-was fine, so an HTML 401/403 is `.unsupported(webPageRemedy)`. Do not spoof a
-browser or SDK User-Agent to get past that page: it is the vendor's protection, and
-the row should say it is there. The live read was **not** verified against the real
-API when this shipped; the contract comes from docs.refuseless.com's credits page.
+**and names a documented code** (`{"error":{"code":…}}`): the five 401 codes are
+`credentialCodes`, the three 403 codes are account problems (`accountCodes`), not
+a key to retype, and an error with an unknown or missing code is `.badResponse`,
+because `credentialRejected` skips the poll floor and would repeat its "check your
+key" advice every cycle for a key that may be fine. Cloudflare answered both a
+bare `curl` and this app's own User-Agent with an HTML "Attention Required" 403
+on 30 Nov 2026, so a 401/403 that is not the vendor's error shape is
+`.unsupported(webPageRemedy)`. Do not spoof a browser or SDK User-Agent to get
+past that page: it is the vendor's protection, and the row should say it is
+there. The balance is a JSON **number**: a quoted string is a bad response, never
+`Decimal(string:)`, which reads the prefix of `"1,234.50"` as `1`. The contract
+comes from docs.refuseless.com's credits page. A locally installed build's
+authenticated read returned a balance on 30 Nov 2026 (the keyless probes above
+were blocked); that figure was not cross-checked against the vendor's dashboard.
+The balance series is keyed by vendor, not by account, as for DeepSeek and
+OpenRouter, so replacing the key with another account's splices two accounts into
+one trend; `/v1/credits` publishes no account id to key on.
 
 **A unit is never converted across, and a scale is never guessed upward.**
 OpenAI's `credits.balance` is a **count of credits** — the unit its own console

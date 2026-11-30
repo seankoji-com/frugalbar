@@ -63,6 +63,12 @@ public final class RefuselessProvider: QuotaProvider, Sendable {
         let error: Detail
     }
 
+    /// The 401 codes the vendor documents (docs.refuseless.com/authentication):
+    /// each one says the key itself is unusable.
+    static let credentialCodes: Set<String> = [
+        "missing_api_key", "invalid_key_format", "invalid_key", "key_revoked", "key_expired",
+    ]
+
     /// The 403 codes the vendor documents: the key is fine, the *account*
     /// cannot be used. Fixing the key does not help, so these are not a
     /// credential verdict.
@@ -76,15 +82,18 @@ public final class RefuselessProvider: QuotaProvider, Sendable {
     /// API. A bare `curl` and FrugalBar's own request were both answered with
     /// Cloudflare's "Attention Required" page on 30 Nov 2026; reporting that as
     /// "credential rejected" sent the owner to check a key that was fine.
-    static let webPageRemedy = "Refuseless answered with a web page, not its API — its firewall may be blocking this app"
+    static let webPageRemedy = "Refuseless did not answer in its API's format — its firewall may be blocking this app"
 
     /// Maps a response to a failure, or nil when it is a 2xx to decode.
     ///
-    /// A 401 or 403 is the vendor's verdict on the key or account **only when
-    /// the body is the vendor's own JSON error**. Anything else, an HTML page
-    /// above all, came from something in front of the API and says nothing
-    /// about the credential. Every 401 code the vendor documents is a key
-    /// problem; the 403 codes are account problems.
+    /// A 401 or 403 is a verdict on the key or account only when the body is
+    /// the vendor's own JSON error **and names one of its documented codes**.
+    /// A page that is not that error, an HTML block page above all, came from
+    /// something in front of the API and says nothing about the credential. An
+    /// error in the vendor's shape with an unknown code, or none, is not a
+    /// verdict either: calling it one would tell the owner to retype a key that
+    /// may be fine, and `credentialRejected` skips the poll floor, so it would
+    /// repeat every cycle. That is an unexpected response.
     static func failureReason(status: Int, body: Data, retryAfter: String?, now: Date = Date()) -> UnavailableReason? {
         if (200...299).contains(status) { return nil }
         if status == 429 {
@@ -95,32 +104,31 @@ public final class RefuselessProvider: QuotaProvider, Sendable {
             guard let error = try? JSONDecoder().decode(ErrorResponse.self, from: body) else {
                 return .unsupported(webPageRemedy)
             }
-            if status == 403, let code = error.error.code, let remedy = accountCodes[code] {
-                return .unsupported(remedy)
+            if let code = error.error.code {
+                if credentialCodes.contains(code) { return .credentialRejected }
+                if let remedy = accountCodes[code] { return .unsupported(remedy) }
             }
-            return .credentialRejected
+            return .badResponse
         }
         return QuotaHTTP.failureReason(for: status, retryAfter: retryAfter, now: now)
     }
 
     // MARK: - Response shape
 
-    /// A decimal the vendor sends as a JSON number (`69.999906`). A quoted
-    /// string is accepted as well, so a future response that quotes its amounts
-    /// still decodes. Decoded as `Decimal`, never `Double`: six decimal places
-    /// round-trip as themselves.
+    /// A decimal the vendor sends as a JSON number (`69.999906`), decoded as
+    /// `Decimal`, never `Double`: six decimal places round-trip as themselves.
+    ///
+    /// A quoted string is **not** accepted. The documented type is a number,
+    /// and `Decimal(string:)` reads a numeric prefix: `"1,234.50"` would have
+    /// been saved as `1` and drawn as a fresh $1.00 balance. A body that stops
+    /// matching the contract is a bad response, not a guess at its meaning.
     struct DecimalValue: Decodable, Sendable {
         let decimalValue: Decimal?
 
         init(from decoder: Decoder) throws {
             let container = try decoder.singleValueContainer()
-            if container.decodeNil() {
-                decimalValue = nil
-            } else if let number = try? container.decode(Decimal.self) {
-                decimalValue = number.isFinite ? number : nil
-            } else if let text = try? container.decode(String.self),
-                      let parsed = Decimal(string: text.trimmed), parsed.isFinite {
-                decimalValue = parsed
+            if let number = try? container.decode(Decimal.self), number.isFinite {
+                decimalValue = number
             } else {
                 decimalValue = nil
             }

@@ -52,7 +52,8 @@ struct WalletRowLayoutTests {
     /// it laid out. The shared column widths are measured from the rows
     /// themselves and applied on a second pass, so this pumps the run loop until
     /// two successive passes agree instead of reading the first layout.
-    private func laidOutFrames(width: CGFloat = PopoverRootView.popoverWidth) -> [String: CGRect] {
+    private func laidOutFrames(width: CGFloat = PopoverRootView.popoverWidth,
+                               carriedOver: Bool = false) -> [String: CGRect] {
         let now = GlanceFixtures.now
         let refuseless = GlanceFixtures.balance("refuseless", .refuseless, "Refuseless", Decimal(string: "24.88")!)
         let presentation = WalletPresentation(snapshots: GlanceFixtures.batchWithWallet + [refuseless], now: now)
@@ -63,7 +64,7 @@ struct WalletRowLayoutTests {
         }
         var frames: [String: CGRect] = [:]
         let host = NSHostingView(rootView: WalletSection(
-            presentation: presentation, balanceSeries: series, now: now,
+            presentation: presentation, balanceSeries: series, trendIsCarriedOver: carriedOver, now: now,
             onGeometry: { frames = $0 }).frame(width: width))
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: 600),
                               styleMask: [.borderless], backing: .buffered, defer: false)
@@ -102,6 +103,18 @@ struct WalletRowLayoutTests {
         // a trend stops short of it.
         let barRight = try #require(meters.map(\.maxX).max())
         #expect(right < barRight)
+    }
+
+    @Test("a trend kept from an earlier read has the same frame as a fresh one: its clock takes no width from the chart")
+    func carriedOverTrendKeepsItsFrame() throws {
+        let fresh = laidOutFrames().filter { $0.key.hasPrefix("trend:") }
+        let kept = laidOutFrames(carriedOver: true).filter { $0.key.hasPrefix("trend:") }
+        try #require(fresh.count >= 3 && fresh.count == kept.count)
+        for (key, frame) in fresh {
+            let other = try #require(kept[key], "\(key) lost its trend when carried over")
+            #expect(abs(other.minX - frame.minX) < 0.5 && abs(other.maxX - frame.maxX) < 0.5,
+                    "\(key): fresh \(frame.minX)–\(frame.maxX), carried over \(other.minX)–\(other.maxX)")
+        }
     }
 
     @Test("the trend width is the meter column less the widest trend figure, and never collapses before one is measured")
