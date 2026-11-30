@@ -93,14 +93,18 @@ private struct StubProvider: QuotaProvider {
 @MainActor
 struct QuotaStoreTests {
 
+    /// Per-provider timeout for tests that hold a poll open on a `FirstPollGate`.
+    private static let gatedPollTimeout: TimeInterval = 300
+
     private func store(
         _ providers: [StubProvider],
         prefs: PrefsBox = PrefsBox(),
         cacheTTL: TimeInterval = 30,
+        perProviderTimeout: TimeInterval = 2,
         recorder: Recorded? = nil
     ) -> QuotaStore {
         let manager = QuotaManager(
-            cachePolicy: CachePolicy(cacheTTL: cacheTTL, backgroundRefreshInterval: 120, perProviderTimeout: 2, minPollInterval: 0),
+            cachePolicy: CachePolicy(cacheTTL: cacheTTL, backgroundRefreshInterval: 120, perProviderTimeout: perProviderTimeout, minPollInterval: 0),
             providerFactory: { providers },
             displayPreferences: { prefs.value })
         return QuotaStore(
@@ -204,11 +208,18 @@ struct QuotaStoreTests {
         #expect(s.snapshots.count == 1)
     }
 
+    // The gate holds the first poll open while the test clicks. The manager's
+    // per-provider timeout is a real 2 s clock, so on a slow runner it could fire
+    // while the gate was still held: the held poll was abandoned, the next click
+    // started a fresh request, and the test counted 2 or 3 where it expects 1.
+    // The timeout is not what these tests are about, so they give the gate a
+    // limit the schedule cannot reach. The assertions are unchanged.
     @Test("manual refresh during a successful poll shares its request")
     func overlappingRefreshesCollapse() async {
         let hits = Hits()
         let gate = FirstPollGate()
-        let s = store([StubProvider(vendorId: .claude, hits: hits, gate: gate)], cacheTTL: 0)
+        let s = store([StubProvider(vendorId: .claude, hits: hits, gate: gate)],
+                      cacheTTL: 0, perProviderTimeout: Self.gatedPollTimeout)
         var observed: [[String]] = []
         s.onQuotaRefreshCompleted = { observed.append($0.map(\.id)) }
         async let first: Void = s.load()
@@ -275,7 +286,8 @@ struct QuotaStoreTests {
             status: .unavailable(.rateLimited(retryAfter: Date().addingTimeInterval(600))), gate: gate)
         let manager = QuotaManager(
             cachePolicy: CachePolicy(cacheTTL: 0, backgroundRefreshInterval: 120,
-                perProviderTimeout: 2, minPollInterval: 30), providerFactory: { [provider] })
+                perProviderTimeout: Self.gatedPollTimeout, minPollInterval: 30),
+            providerFactory: { [provider] })
         let s = QuotaStore(manager: manager)
         async let first: Void = s.load()
         await gate.waitForEntry()
