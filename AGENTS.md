@@ -404,6 +404,36 @@ snapshot list (`QuotaStore.reloadConfiguredCredit`): it never force-repolls a
 vendor and never runs the history recorder, because a typed figure is not a
 poll.
 
+**Refuseless is a balance, and a firewall page is not a credential verdict.**
+`RefuselessProvider` reads `GET https://api.refuseless.com/v1/credits` (free; the
+vendor allows 60 reads a minute per key) and draws `balance`, the paid account
+credit, as `.accountCredit`. It never draws `available`: the vendor computes that
+as `balance` minus in-flight holds *capped by the key's own budget*, so showing it
+under an account-credit label puts a key cap in the wrong place (the OpenRouter
+mistake again). The body must say `object == "credits"` and `unit == "usd"`; any
+other unit is `.badResponse`, never converted or assumed. A 401 or 403 is a
+verdict on the key or account only when the body is the vendor's own JSON error
+**and names a documented code under its documented status**
+(`{"error":{"code":…}}`): the five 401 codes are `credentialCodes`, the three 403
+codes are account problems (`accountCodes`), not a key to retype. A code under the
+other status is not a documented pair (`403 invalid_key` would tell the owner to
+retype a key the vendor accepted), and an error with an unknown or missing code is
+`.badResponse`, because `credentialRejected` skips the poll floor and would repeat
+its "check your key" advice every cycle for a key that may be fine. On 30 Nov 2026
+Cloudflare answered a bare `curl` carrying the owner's key, and keyless requests
+with curl's and this app's own User-Agent, with an HTML "Attention Required" 403,
+so a 401/403 that is not the vendor's error shape is
+`.unsupported(webPageRemedy)`. Do not spoof a browser or SDK User-Agent to get
+past that page: it is the vendor's protection, and the row should say it is
+there. The balance is a JSON **number**: a quoted string is a bad response, never
+`Decimal(string:)`, which reads the prefix of `"1,234.50"` as `1`. The contract
+comes from docs.refuseless.com's credits page. A locally installed build's
+authenticated read returned a balance on 30 Nov 2026 even though those probes
+were blocked; that figure was not cross-checked against the vendor's dashboard.
+The balance series is keyed by vendor, not by account, as for DeepSeek and
+OpenRouter, so replacing the key with another account's splices two accounts into
+one trend; `/v1/credits` publishes no account id to key on.
+
 **A unit is never converted across, and a scale is never guessed upward.**
 OpenAI's `credits.balance` is a **count of credits** — the unit its own console
 prints ("62,500 credits remaining") — so it is shown as credits and never as
@@ -581,7 +611,9 @@ produced it: the ChatGPT API grant and the Console credit have their own billing
 reads, so a quota outage does not tag them and their own failed read does. A
 direct balance whose read failed is still a Wallet line that says why
 (`GlancePresentation` admits every `isDirectBalance` snapshot): it is in
-Subscriptions nowhere, so dropping it would hide the failure from both. Clicking
+Subscriptions nowhere, so dropping it would hide the failure from both. Its
+remedy (or, for a carried-over figure, the failed poll's) sits under the name, so
+a firewall block or a retry window is on the row and not only in the tooltip. Clicking
 a line opens the inspector of the snapshot it came from (`Row.snapshotID`).
 ChatGPT shows the monthly API grant and "Bonus Credit" on separate lines.
 The configured Gemini row shows "API Credit" with a "cap" suffix on the
@@ -610,7 +642,14 @@ credits (Claude Console, configured Gemini) draw an informational "MO 63%"
 elapsed meter (`Meter.elapsed`) in `Theme.primary`, never a quota colour. A
 balance (OpenRouter, DeepSeek, any `APICreditEntry` with a series) draws its
 recorded trend through `BalanceSparklinePresentation.make`, which draws nothing
-below two readings.
+below two readings: a vendor added today has one reading after its first poll and
+no line until the second. A trend fills the meter column (owner, 30 Nov 2026): it
+starts where every bar starts and ends just short of its figure, at one width on
+every trend line (`WalletColumns.trendWidth`, the meter column less the widest
+*trend* figure), so the lines align left and right. It was a 46pt stub centred in
+an 84pt frame. `WalletRowLayoutTests` asserts the laid-out frames through
+`WalletGeometryKey`, which reports the chart's own frame: a test of the arithmetic
+alone stays green when the view stops using it.
 The group
 averages use only fresh figures in the same window and are drawn as bars, not
 as percentages (owner, 26 Nov 2026): an averaged column draws the same

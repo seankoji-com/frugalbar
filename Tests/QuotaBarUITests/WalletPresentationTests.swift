@@ -316,6 +316,72 @@ struct WalletPresentationTests {
         #expect(openRouter.tone == .normal)
     }
 
+    @Test("Refuseless's prepaid balance is a Wallet line with a trend, never a Subscriptions row or a gauge")
+    func refuselessBalanceLivesInTheWallet() throws {
+        let refuseless = F.balance("refuseless", .refuseless, "Refuseless", Decimal(string: "69.999906")!)
+        let snapshots = F.batch + [refuseless]
+
+        let grid = ProviderGridPresentation(snapshots: snapshots,
+                                            serviceOrder: ProviderDisplayPreferences.defaultOrder, now: now)
+        #expect(!grid.groups.contains { $0.id == .refuseless })
+        #expect(!grid.groups.flatMap(\.pools).contains { $0.id == "refuseless" })
+
+        let rows = WalletPresentation(snapshots: GlancePresentation(snapshots: snapshots, now: now).walletSnapshots,
+                                      now: now).rows
+        let line = try #require(rows.first { $0.id == "refuseless#balance" })
+        #expect(line.title == "Refuseless")
+        #expect(line.vendor == .refuseless)
+        #expect(line.figure == "$70.00" && line.figureRole == "left")
+        #expect(line.tone == .normal)
+        // A balance has no window: no meter, and its recorded series draws the trend.
+        #expect(line.meter == nil)
+        #expect(line.balanceSeriesID == BalanceSeries.of(refuseless)?.id)
+        #expect(line.balanceSeriesID != nil)
+    }
+
+    @Test("a balance that could not be read, or whose newest poll failed, shows its next step under the name")
+    func unreadBalanceShowsItsRemedy() throws {
+        func line(_ snapshot: QuotaSnapshot) throws -> WalletPresentation.Row {
+            let walletSnapshots = GlancePresentation(snapshots: F.batch + [snapshot], now: now).walletSnapshots
+            return try #require(WalletPresentation(snapshots: walletSnapshots, now: now).rows
+                .first { $0.id == "refuseless#balance" })
+        }
+        func unread(_ reason: UnavailableReason) -> QuotaSnapshot {
+            QuotaSnapshot(id: "refuseless", vendorId: .refuseless, displayName: "Refuseless",
+                category: .apiSpendAndCredits,
+                metric: .subscription(tierName: reason.headline, renewalDate: nil),
+                status: .unavailable(reason), resetsAt: nil, lastUpdated: now, auxiliaryInfo: nil)
+        }
+
+        // A first read answered by a firewall: the headline alone says nothing
+        // about a block, so the remedy is what the owner needs on the row.
+        let blocked = try line(unread(.unsupported("Refuseless did not answer in its API's format")))
+        #expect(blocked.figure == UnavailableReason.unsupported("").headline)
+        #expect(blocked.detail == "Refuseless did not answer in its API's format")
+
+        let throttled = try line(unread(.rateLimited(retryAfter: nil)))
+        #expect(throttled.detail == UnavailableReason.rateLimited(retryAfter: nil).remedy)
+
+        // The newest poll failed after a good read: the figure stays, with why.
+        var carried = F.balance("refuseless", .refuseless, "Refuseless", Decimal(string: "24.88")!)
+        carried.staleReading = StaleReading(reason: .unsupported("Refuseless did not answer in its API's format"), at: now)
+        let kept = try line(carried)
+        #expect(kept.figure == "$24.88" && kept.tag == "last reading")
+        #expect(kept.detail == "Refuseless did not answer in its API's format")
+
+        // A healthy line has nothing to explain.
+        #expect(try line(F.balance("refuseless", .refuseless, "Refuseless", 24)).detail == nil)
+    }
+
+    @Test("a Refuseless key that was never configured draws no Wallet line")
+    func unconfiguredRefuselessIsAbsent() {
+        let unconfigured = QuotaSnapshot(id: "refuseless", vendorId: .refuseless, displayName: "Refuseless",
+            category: .apiSpendAndCredits,
+            metric: .subscription(tierName: UnavailableReason.notConfigured.headline, renewalDate: nil),
+            status: .unavailable(.notConfigured), resetsAt: nil, lastUpdated: now, auxiliaryInfo: nil)
+        #expect(!WalletPresentation(snapshots: [unconfigured], now: now).rows.contains { $0.vendor == .refuseless })
+    }
+
     @Test("a balance that could not be read is still a Wallet line, saying why, and in Subscriptions nowhere")
     func unreadableBalanceStaysVisible() throws {
         // The placeholder `QuotaManager.unavailableSnapshot` builds before a

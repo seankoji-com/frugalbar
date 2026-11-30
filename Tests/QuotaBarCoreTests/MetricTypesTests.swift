@@ -290,9 +290,9 @@ struct DualBarNeverCoercedTests {
 @Suite("VendorIdentifier")
 struct VendorIdentifierTests {
 
-    @Test("18 known vendors")
+    @Test("19 known vendors")
     func allCases() {
-        #expect(VendorIdentifier.allCases.count == 18)
+        #expect(VendorIdentifier.allCases.count == 19)
     }
 
     @Test("all display names are non-empty")

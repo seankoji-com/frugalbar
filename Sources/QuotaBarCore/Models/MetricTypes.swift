@@ -19,6 +19,7 @@ public enum VendorIdentifier: String, Sendable, CaseIterable, Codable {
     case copilot
     case openrouter
     case deepseek
+    case refuseless
     case grok
     case kiro
     case devpass
@@ -40,6 +41,7 @@ public enum VendorIdentifier: String, Sendable, CaseIterable, Codable {
         case .copilot:       "GitHub Copilot"
         case .openrouter:    "OpenRouter"
         case .deepseek:      "DeepSeek"
+        case .refuseless:    "Refuseless"
         case .grok:          "Grok"
         case .kiro:          "Kiro"
         case .devpass:       "DevPass"
@@ -64,6 +66,9 @@ public enum VendorIdentifier: String, Sendable, CaseIterable, Codable {
         case .openrouter:    "#d47b00"
         // DeepSeek's brand blue; the badge background is the same colour.
         case .deepseek:      "#4d6bfe"
+        // A rose chosen to tell it apart from the other balance vendors on the
+        // dark card; not taken from a published Refuseless brand sheet.
+        case .refuseless:    "#e0527a"
         case .grok:          "#1a9fff"
         case .kiro:          "#9046ff"
         case .devpass:       "#00b8a9"
@@ -95,6 +100,7 @@ public enum VendorIdentifier: String, Sendable, CaseIterable, Codable {
         case .copilot:       "curlybraces"
         case .openrouter:    "arrow.triangle.branch"
         case .deepseek:      "brain.head.profile"
+        case .refuseless:    "lock.open"
         case .grok:          "xmark"
         case .kiro:          "bolt"
         case .devpass:       "ticket"
@@ -959,6 +965,7 @@ public struct QuotaSnapshot: Sendable, Identifiable, Equatable {
         case .copilot:       return "GitHub Copilot"
         case .openrouter:    return "OpenRouter"
         case .deepseek:      return "DeepSeek"
+        case .refuseless:    return "Refuseless"
         case .grok:          return "Grok"
         case .kiro:          return "Kiro"
         case .devpass:       return "DevPass"
@@ -996,7 +1003,7 @@ public struct QuotaSnapshot: Sendable, Identifiable, Equatable {
     /// not to commit, just in smaller type. An unknown plan renders as nothing.
     public var shortPlanName: String {
         // Money providers carry no plan; the balance takes the subtitle slot.
-        if vendorId == .openrouter || vendorId == .deepseek { return "" }
+        if vendorId == .openrouter || vendorId == .deepseek || vendorId == .refuseless { return "" }
         guard let plan = planName, !plan.isEmpty else { return "" }
         return plan
     }

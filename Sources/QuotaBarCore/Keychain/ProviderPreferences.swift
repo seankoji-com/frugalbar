@@ -43,7 +43,7 @@ public struct ProviderDisplayPreferences: Sendable, Equatable {
     /// falls back to: subscriptions first, then spend, then developer limits.
     public static let defaultOrder: [VendorIdentifier] = [
         .claude, .openai, .gemini, .antigravityClaude, .antigravityArgon, .copilot, .opencode,
-        .openrouter, .deepseek, .grok, .kiro, .devpass,
+        .openrouter, .deepseek, .refuseless, .grok, .kiro, .devpass,
         .commandcode, .clinepass, .muse, .opendesign,
         .githubRest, .githubGraphql,
     ]
