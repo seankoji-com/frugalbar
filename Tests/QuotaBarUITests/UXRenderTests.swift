@@ -70,6 +70,33 @@ struct UXRenderTests {
             name: "wallet-trends", directory: directory)
     }
 
+    /// A direct balance that could not be read shows its next step under the
+    /// name (owner-facing review, 30 Nov 2026): a firewall block, a throttle,
+    /// and a carried-over figure whose newest poll failed.
+    @Test func renderWalletUnreadBalances() async throws {
+        let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]!)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let now = GlanceFixtures.now
+        func unread(_ id: String, _ vendor: VendorIdentifier, _ name: String, _ reason: UnavailableReason) -> QuotaSnapshot {
+            QuotaSnapshot(id: id, vendorId: vendor, displayName: name, category: .apiSpendAndCredits,
+                metric: .subscription(tierName: reason.headline, renewalDate: nil),
+                status: .unavailable(reason), resetsAt: nil, lastUpdated: now, auxiliaryInfo: nil)
+        }
+        var carried = GlanceFixtures.balance("deepseek", .deepseek, "DeepSeek", Decimal(string: "12.34")!)
+        carried.staleReading = StaleReading(reason: .rateLimited(retryAfter: nil), at: now)
+        let snapshots = [
+            unread("refuseless", .refuseless, "Refuseless",
+                   .unsupported(RefuselessProvider.webPageRemedy)),
+            unread("openrouter", .openrouter, "OpenRouter", .offline),
+            carried,
+        ]
+        let wallet = WalletPresentation(
+            snapshots: GlancePresentation(snapshots: snapshots, now: now).walletSnapshots, now: now)
+        try await save(WalletSection(presentation: wallet, now: now)
+            .padding(Theme.edgeMargin).frame(width: PopoverRootView.popoverWidth).background(Theme.surface),
+            name: "wallet-unread-balances", directory: directory)
+    }
+
     /// Design B avatars, the single spent red across Command Code and OpenCode
     /// Go, a named Claude row carrying the linked monthly credit, and an
     /// two OpenDesign Go workspace rows.

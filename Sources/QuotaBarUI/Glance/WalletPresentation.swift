@@ -92,6 +92,13 @@ struct WalletPresentation: Equatable, Sendable {
                     rows.append(Row(
                         id: snapshot.id + "#balance", vendor: snapshot.vendorId, title: titled(provider),
                         tag: staleTag,
+                        // The next step, under the name, for a balance that could
+                        // not be read or whose newest poll failed. The headline
+                        // alone ("No quota reading", "Rate limited") hid it in a
+                        // tooltip: a firewall block and a retry window are
+                        // exactly what the owner needs to see on the row.
+                        detail: unread ? snapshot.status.unavailableReason?.remedy
+                                       : snapshot.staleReading?.reason.remedy,
                         // An overdrawn balance prints its signed figure alone:
                         // "-$0.01 left" would claim money remains.
                         figure: unread ? (snapshot.status.unavailableReason?.headline ?? "No reading") : p.valueLabel,

@@ -339,6 +339,40 @@ struct WalletPresentationTests {
         #expect(line.balanceSeriesID != nil)
     }
 
+    @Test("a balance that could not be read, or whose newest poll failed, shows its next step under the name")
+    func unreadBalanceShowsItsRemedy() throws {
+        func line(_ snapshot: QuotaSnapshot) throws -> WalletPresentation.Row {
+            let walletSnapshots = GlancePresentation(snapshots: F.batch + [snapshot], now: now).walletSnapshots
+            return try #require(WalletPresentation(snapshots: walletSnapshots, now: now).rows
+                .first { $0.id == "refuseless#balance" })
+        }
+        func unread(_ reason: UnavailableReason) -> QuotaSnapshot {
+            QuotaSnapshot(id: "refuseless", vendorId: .refuseless, displayName: "Refuseless",
+                category: .apiSpendAndCredits,
+                metric: .subscription(tierName: reason.headline, renewalDate: nil),
+                status: .unavailable(reason), resetsAt: nil, lastUpdated: now, auxiliaryInfo: nil)
+        }
+
+        // A first read answered by a firewall: the headline alone says nothing
+        // about a block, so the remedy is what the owner needs on the row.
+        let blocked = try line(unread(.unsupported("Refuseless did not answer in its API's format")))
+        #expect(blocked.figure == UnavailableReason.unsupported("").headline)
+        #expect(blocked.detail == "Refuseless did not answer in its API's format")
+
+        let throttled = try line(unread(.rateLimited(retryAfter: nil)))
+        #expect(throttled.detail == UnavailableReason.rateLimited(retryAfter: nil).remedy)
+
+        // The newest poll failed after a good read: the figure stays, with why.
+        var carried = F.balance("refuseless", .refuseless, "Refuseless", Decimal(string: "24.88")!)
+        carried.staleReading = StaleReading(reason: .unsupported("Refuseless did not answer in its API's format"), at: now)
+        let kept = try line(carried)
+        #expect(kept.figure == "$24.88" && kept.tag == "last reading")
+        #expect(kept.detail == "Refuseless did not answer in its API's format")
+
+        // A healthy line has nothing to explain.
+        #expect(try line(F.balance("refuseless", .refuseless, "Refuseless", 24)).detail == nil)
+    }
+
     @Test("a Refuseless key that was never configured draws no Wallet line")
     func unconfiguredRefuselessIsAbsent() {
         let unconfigured = QuotaSnapshot(id: "refuseless", vendorId: .refuseless, displayName: "Refuseless",

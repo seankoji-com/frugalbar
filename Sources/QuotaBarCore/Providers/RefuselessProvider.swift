@@ -104,9 +104,14 @@ public final class RefuselessProvider: QuotaProvider, Sendable {
             guard let error = try? JSONDecoder().decode(ErrorResponse.self, from: body) else {
                 return .unsupported(webPageRemedy)
             }
+            // The documented pairing, status and code together: a 401 code says
+            // the key is unusable, a 403 code says the account is. A code under
+            // the other status is not documented, so it is not a verdict either
+            // (`403 invalid_key` would otherwise tell the owner to retype a key
+            // the vendor accepted).
             if let code = error.error.code {
-                if credentialCodes.contains(code) { return .credentialRejected }
-                if let remedy = accountCodes[code] { return .unsupported(remedy) }
+                if status == 401, credentialCodes.contains(code) { return .credentialRejected }
+                if status == 403, let remedy = accountCodes[code] { return .unsupported(remedy) }
             }
             return .badResponse
         }

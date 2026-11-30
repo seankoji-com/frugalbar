@@ -234,6 +234,11 @@ struct RefuselessProviderTests {
             (401, #"{"error":{"code":"something_new","message":"x"}}"#),
             (403, #"{"error":{"code":"something_new","message":"x"}}"#),
             (401, #"{"error":{"code":null}}"#),
+            // A documented code under the other status is not a documented pair.
+            (403, #"{"error":{"code":"invalid_key"}}"#),
+            (403, #"{"error":{"code":"key_revoked"}}"#),
+            (401, #"{"error":{"code":"email_unverified"}}"#),
+            (401, #"{"error":{"code":"account_deleted"}}"#),
           ])
     func unrecognisedAuthErrorIsNotACredentialVerdict(status: Int, body: String) async throws {
         let snapshot = try await fetch(status: status, body: body)
