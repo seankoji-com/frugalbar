@@ -15,11 +15,20 @@
 # its own and the rest of the suite runs in parallel as before. No assertion is
 # changed and nothing is retried.
 #
-# Both invocations use the same regex as --filter and --skip, so they select
-# complementary parts of the suite. `swift test list` confirms the suite still
-# exists and is not the whole suite. Its output expands parameterized cases,
-# while the test-run summary counts logical tests, so those counts are not
-# comparable.
+# ClaudeMonthlyCreditTests/webReadIsBounded is isolated for the same reason. It
+# is @MainActor and wraps an operation that completes immediately in a 5s
+# withDeadline, so it fails when it waits that long for the main actor behind
+# the other main-actor tests in the parallel run. On main it passed in 4.83s
+# (Xcode 26.6, hosted CI) and, on a branch that added Wallet layout and render
+# tests, took 8.6s and then 11.2s and failed both times. That the added tests
+# caused it is an inference from those timings; it was not reproduced locally.
+# The deadline and assertions are unchanged.
+#
+# Both invocations use the same patterns as --filter and --skip, so they select
+# complementary parts of the suite. `swift test list` confirms each pattern
+# still matches a listed test and that together they are not the whole suite.
+# Its output expands parameterized cases, while the test-run summary counts
+# logical tests, so those counts are not comparable.
 #
 # Coverage: SwiftPM clears its coverage data at the start of each invocation,
 # so with --enable-code-coverage the report is the second (main) invocation's.
@@ -29,7 +38,16 @@
 
 set -uo pipefail
 
-isolated='DeadlineUncancellableTests'
+isolated=(
+  'DeadlineUncancellableTests'
+  'ClaudeMonthlyCreditTests/webReadIsBounded'
+)
+filter_args=()
+skip_args=()
+for pattern in "${isolated[@]}"; do
+  filter_args+=(--filter "$pattern")
+  skip_args+=(--skip "$pattern")
+done
 args=(-c debug "$@")
 logs=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/swift-tests.XXXXXX")
 trap 'rm -rf -- "$logs"' EXIT
@@ -45,12 +63,12 @@ ran() {
   sed -nE 's/.*Test run with ([0-9]+) tests?( in [0-9]+ suites?)? (passed|failed).*/\1/p' "$1" | tail -n 1
 }
 
-echo "==> isolated: --filter $isolated"
-swift test "${args[@]}" --filter "$isolated" 2>&1 | tee "$logs/isolated.log" \
+echo "==> isolated: ${filter_args[*]}"
+swift test "${args[@]}" "${filter_args[@]}" 2>&1 | tee "$logs/isolated.log" \
   || fail "isolated invocation failed"
 
-echo "==> parallel: --skip $isolated"
-swift test "${args[@]}" --parallel --skip "$isolated" 2>&1 | tee "$logs/parallel.log" \
+echo "==> parallel: ${skip_args[*]}"
+swift test "${args[@]}" --parallel "${skip_args[@]}" 2>&1 | tee "$logs/parallel.log" \
   || fail "parallel invocation failed"
 
 # Listing builds the test executable when needed. Keep any coverage output out
@@ -70,19 +88,27 @@ if ! grep -q . "$logs/list.txt"; then
   fail "test listing is empty"
   exit "$status"
 fi
-# swift test list emits ModuleSuite/testName entries. Anchor the suite name so
-# similarly named suites and diagnostic lines cannot inflate its count.
+# swift test list emits Module.Suite/testName() entries. Anchor each pattern so
+# similarly named suites and diagnostic lines cannot inflate its count: a
+# suite is followed by "/", a single test by "(". Every pattern must match on
+# its own, so renaming an isolated test fails here instead of silently moving
+# it back into the parallel run.
 total=$(grep -c . "$logs/list.txt" || true)
-selected=$(grep -cE "(^|[./])$isolated/" "$logs/list.txt" || true)
+selected=0
+for pattern in "${isolated[@]}"; do
+  matched=$(grep -cE "(^|[./])$pattern(/|\\()" "$logs/list.txt" || true)
+  echo "==> '$pattern' matches $matched listed test identifiers"
+  [ "$matched" -ge 1 ] || fail "'$pattern' matches no listed test; its isolated run would test nothing"
+  selected=$((selected + matched))
+done
 remaining=$((total - selected))
 ran_isolated=$(ran "$logs/isolated.log")
 ran_parallel=$(ran "$logs/parallel.log")
 
-echo "==> listed $total test identifiers; $selected match $isolated"
+echo "==> listed $total test identifiers; $selected selected for the isolated run"
 echo "==> isolated run reported ${ran_isolated:-no} tests; parallel run reported ${ran_parallel:-no} tests"
 
-[ "$selected" -ge 1 ] || fail "'$isolated' matches no listed test; the isolated run would test nothing"
-[ "$remaining" -ge 1 ] || fail "'$isolated' matches every listed test"
+[ "$remaining" -ge 1 ] || fail "the isolated patterns match every listed test"
 if [ -z "$ran_isolated" ]; then
   fail "isolated invocation produced no swift-testing summary"
 fi

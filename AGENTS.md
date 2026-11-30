@@ -26,6 +26,16 @@ list because parameterized cases are counted differently. Don't
 fold the suite back into the parallel run, and don't add a retry or loosen its
 timing to get it green there.
 
+`ClaudeMonthlyCreditTests/webReadIsBounded` is isolated the same way. It is
+`@MainActor` and puts a 5 s real-clock deadline around work that finishes at
+once, so it fails when the main actor is busy with other tests for that long.
+It passed in 4.83 s on main, then took 8.6 s and 11.2 s on a branch that added
+Wallet layout and render tests; the added tests as the cause is inferred from
+those timings and was not reproduced locally. The script requires each isolated
+pattern to match a listed test, so renaming one fails the script instead of
+quietly returning it to the parallel run. The same rules apply: no retry, and
+no looser deadline.
+
 ## Invariants
 
 **Never synthesise a quota, limit, or balance.** No `?? 500`, no `?? 20.0`, no
