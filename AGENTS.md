@@ -404,6 +404,24 @@ snapshot list (`QuotaStore.reloadConfiguredCredit`): it never force-repolls a
 vendor and never runs the history recorder, because a typed figure is not a
 poll.
 
+**Refuseless is a balance, and a firewall page is not a credential verdict.**
+`RefuselessProvider` reads `GET https://api.refuseless.com/v1/credits` (free; the
+vendor allows 60 reads a minute per key) and draws `balance`, the paid account
+credit, as `.accountCredit`. It never draws `available`: the vendor computes that
+as `balance` minus in-flight holds *capped by the key's own budget*, so showing it
+under an account-credit label puts a key cap in the wrong place (the OpenRouter
+mistake again). The body must say `object == "credits"` and `unit == "usd"`; any
+other unit is `.badResponse`, never converted or assumed. A 401 or 403 is a
+verdict on the key or account only when the body is the vendor's own JSON error
+(`{"error":{"code":…}}`): the three documented 403 codes are account problems
+(`accountCodes`), not a key to retype. Cloudflare answered both a bare `curl` and
+this app's own User-Agent with an HTML "Attention Required" 403 on 30 Nov 2026,
+and reading that as `.credentialRejected` would send the owner to check a key that
+was fine, so an HTML 401/403 is `.unsupported(webPageRemedy)`. Do not spoof a
+browser or SDK User-Agent to get past that page: it is the vendor's protection, and
+the row should say it is there. The live read was **not** verified against the real
+API when this shipped; the contract comes from docs.refuseless.com's credits page.
+
 **A unit is never converted across, and a scale is never guessed upward.**
 OpenAI's `credits.balance` is a **count of credits** — the unit its own console
 prints ("62,500 credits remaining") — so it is shown as credits and never as
@@ -610,7 +628,14 @@ credits (Claude Console, configured Gemini) draw an informational "MO 63%"
 elapsed meter (`Meter.elapsed`) in `Theme.primary`, never a quota colour. A
 balance (OpenRouter, DeepSeek, any `APICreditEntry` with a series) draws its
 recorded trend through `BalanceSparklinePresentation.make`, which draws nothing
-below two readings.
+below two readings: a vendor added today has one reading after its first poll and
+no line until the second. A trend fills the meter column (owner, 30 Nov 2026): it
+starts where every bar starts and ends just short of its figure, at one width on
+every trend line (`WalletColumns.trendWidth`, the meter column less the widest
+*trend* figure), so the lines align left and right. It was a 46pt stub centred in
+an 84pt frame. `WalletRowLayoutTests` asserts the laid-out frames through
+`WalletGeometryKey`, which reports the chart's own frame: a test of the arithmetic
+alone stays green when the view stops using it.
 The group
 averages use only fresh figures in the same window and are drawn as bars, not
 as percentages (owner, 26 Nov 2026): an averaged column draws the same

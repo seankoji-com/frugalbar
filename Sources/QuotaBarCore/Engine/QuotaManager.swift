@@ -191,6 +191,7 @@ public actor QuotaManager {
         providers.append(contentsOf: [
             OpenRouterProvider(),
             DeepSeekProvider(),
+            RefuselessProvider(),
             GrokQuotaProvider(),
             KiroQuotaProvider(),
             DevPassQuotaProvider(),
@@ -333,7 +334,7 @@ public actor QuotaManager {
     /// published no window at all. Not the primary sort — see below.
     static let canonicalOrder: [VendorIdentifier] = [
         .claude, .openai, .gemini, .antigravityClaude, .antigravityArgon, .copilot, .opencode,
-        .openrouter, .deepseek, .grok, .kiro, .devpass,
+        .openrouter, .deepseek, .refuseless, .grok, .kiro, .devpass,
         .commandcode, .clinepass, .muse, .opendesign,
         .githubRest, .githubGraphql,
     ]

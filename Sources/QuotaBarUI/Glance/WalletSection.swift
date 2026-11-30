@@ -152,8 +152,12 @@ struct WalletSection: View {
     /// (`WalletPresentation.Row.snapshotID`), with the line's own balance
     /// series (`balanceSeriesID`) so the details open on its figure.
     var onSelect: (String, String?) -> Void = { _, _ in }
+    /// Receives the laid-out frame of every meter and trend (`WalletGeometryKey`).
+    /// A test seam; the popover does not use it.
+    var onGeometry: ([String: CGRect]) -> Void = { _ in }
 
     @State private var figureColumnWidth: CGFloat = 0
+    @State private var trendFigureColumnWidth: CGFloat = 0
 
     private var minimumMeterWidth: CGFloat {
         presentation.rows.contains { $0.snapshotID.isEmpty && $0.meter != nil } ? 150 : 0
@@ -174,14 +178,20 @@ struct WalletSection: View {
                             trendIsCarriedOver: trendIsCarriedOver,
                             now: now,
                             figureColumnWidth: figureColumnWidth,
+                            trendFigureColumnWidth: trendFigureColumnWidth,
                             minimumMeterWidth: minimumMeterWidth,
                             onSelect: { onSelect(row.snapshotID, row.balanceSeriesID) }
                         )
                     }
                 }
+                .coordinateSpace(name: WalletColumns.coordinateSpace)
                 .onPreferenceChange(WalletFigureWidthKey.self) { width in
                     if width > 0 { figureColumnWidth = width }
                 }
+                .onPreferenceChange(WalletTrendFigureWidthKey.self) { width in
+                    if width > 0 { trendFigureColumnWidth = width }
+                }
+                .onPreferenceChange(WalletGeometryKey.self) { onGeometry($0) }
             }
         }
     }
@@ -191,6 +201,53 @@ private struct WalletFigureWidthKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
+    }
+}
+
+/// The widest figure among the lines that draw a trend. Their trends end just
+/// short of it, so this is what makes every trend's right edge the same.
+private struct WalletTrendFigureWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// Where each meter and trend was laid out, keyed `meter:<row id>` and
+/// `trend:<row id>`, in the section's own coordinate space. Nothing draws from
+/// it: it exists so `WalletRowLayoutTests` can assert the real frames, because
+/// a test of `WalletColumns` alone stays green when the view stops using it.
+struct WalletGeometryKey: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
+/// The Wallet's column arithmetic, in one place so a bar line and a trend line
+/// cannot measure the same column two ways.
+///
+/// A meter line gives its bar the whole column, figure included. A trend line
+/// keeps its figure at the card's edge, so its trend takes the same column up to
+/// that figure: the same left edge as every bar, and, because the figure column
+/// is the widest *trend* figure, the same right edge on every trend.
+enum WalletColumns {
+    static let meterWidth: CGFloat = 84
+    static let spacing: CGFloat = 8
+    static let coordinateSpace = "wallet"
+
+    /// The column a bar runs through: its own width plus the shared figure
+    /// column it vacates.
+    static func meterColumn(minimum: CGFloat, figureColumn: CGFloat) -> CGFloat {
+        max(minimum, meterWidth + (figureColumn > 0 ? spacing + figureColumn : 0))
+    }
+
+    /// The width every trend takes: the meter column less the figure that sits
+    /// beside it. Before any figure has been measured it falls back to the
+    /// meter's own width, never to a negative or zero one.
+    static func trendWidth(meterColumn: CGFloat, trendFigureColumn: CGFloat) -> CGFloat {
+        guard trendFigureColumn > 0 else { return meterWidth }
+        return max(meterWidth, meterColumn - spacing - trendFigureColumn)
     }
 }
 
@@ -316,6 +373,7 @@ private struct WalletRowView: View {
     let trendIsCarriedOver: Bool
     let now: Date
     let figureColumnWidth: CGFloat
+    let trendFigureColumnWidth: CGFloat
     let minimumMeterWidth: CGFloat
     let onSelect: () -> Void
 
@@ -328,9 +386,32 @@ private struct WalletRowView: View {
     /// Wide enough for "29% used" and a countdown beside it (at 76pt "used"
     /// truncated to "us…"), narrow enough that a mid-length account name
     /// ("Claude Extra usage · Ops") keeps one line (at 92pt it wrapped).
-    private let meterWidth: CGFloat = 84
+    private var meterWidth: CGFloat { WalletColumns.meterWidth }
+
+    private var meterColumnWidth: CGFloat {
+        WalletColumns.meterColumn(minimum: minimumMeterWidth, figureColumn: figureColumnWidth)
+    }
+
+    /// A line that draws a trend: its figure keeps the card's edge, and the
+    /// trend runs the rest of the meter column.
+    private var drawsTrend: Bool { row.meter == nil && trend != nil }
 
     private var isCarriedOver: Bool { row.statusNote != nil && row.tag == "last reading" }
+
+    private var figureMinWidth: CGFloat? {
+        guard !row.snapshotID.isEmpty else { return nil }
+        let width = drawsTrend ? trendFigureColumnWidth : figureColumnWidth
+        return width > 0 ? width : nil
+    }
+
+    /// Reports a frame's laid-out position for `WalletGeometryKey`.
+    private func reportingFrame(_ key: String) -> some View {
+        GeometryReader { proxy in
+            Color.clear.preference(
+                key: WalletGeometryKey.self,
+                value: [key: proxy.frame(in: .named(WalletColumns.coordinateSpace))])
+        }
+    }
 
     var body: some View {
         if row.snapshotID.isEmpty {
@@ -361,21 +442,28 @@ private struct WalletRowView: View {
                 WalletMeterCell(meter: meter, figure: row.figure,
                                 figureColor: isCarriedOver ? Theme.outline : color(row.tone),
                                 now: now, sharesFigureWidth: !row.snapshotID.isEmpty, isCarriedOver: isCarriedOver)
-                    .frame(width: max(minimumMeterWidth,
-                                      meterWidth + (figureColumnWidth > 0 ? 8 + figureColumnWidth : 0)))
+                    .frame(width: meterColumnWidth)
+                    .background { reportingFrame("meter:\(row.id)") }
             } else if let trend {
                 // A trend kept from an earlier read recedes and wears the
                 // carried-over clock, so it is not taken for fresh evidence.
+                // It starts where every bar starts and ends just short of the
+                // figure, at the one width every trend shares (owner, 30 Nov
+                // 2026: it had been a 46pt stub in an 84pt frame).
                 HStack(spacing: 3) {
                     if trendIsCarriedOver {
                         Image(systemName: "clock.arrow.circlepath")
                             .font(.system(size: 8.5, weight: .semibold))
                             .foregroundStyle(Theme.tertiary)
                     }
-                    BalanceSparklineView(presentation: trend)
+                    // The report is on the chart itself, not its container: a
+                    // chart left at a fixed width inside a wide frame must show.
+                    BalanceSparklineView(presentation: trend, width: nil)
+                        .background { reportingFrame("trend:\(row.id)") }
                         .opacity(trendIsCarriedOver ? 0.45 : 1)
                 }
-                .frame(width: meterWidth)
+                .frame(width: WalletColumns.trendWidth(meterColumn: meterColumnWidth,
+                                                       trendFigureColumn: trendFigureColumnWidth))
             }
             // A line with neither a meter nor a trend draws nothing in the
             // meter column, so the name takes that width instead of leaving
@@ -398,12 +486,17 @@ private struct WalletRowView: View {
                     .background {
                         if !row.snapshotID.isEmpty {
                             GeometryReader { proxy in
-                                Color.clear.preference(key: WalletFigureWidthKey.self, value: proxy.size.width)
+                                Color.clear
+                                    .preference(key: WalletFigureWidthKey.self, value: proxy.size.width)
+                                    .preference(key: WalletTrendFigureWidthKey.self,
+                                                value: drawsTrend ? proxy.size.width : 0)
                             }
                         }
                     }
-                    .frame(minWidth: !row.snapshotID.isEmpty && figureColumnWidth > 0 ? figureColumnWidth : nil,
-                           alignment: .trailing)
+                    // A trend line's figure sits in the trend figure column, so
+                    // the trend ends short of it at the same place on every
+                    // such line; any other line keeps the shared one.
+                    .frame(minWidth: figureMinWidth, alignment: .trailing)
             }
         }
         .padding(.horizontal, 14)

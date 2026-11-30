@@ -46,6 +46,30 @@ struct UXRenderTests {
             name: "settings-google-grant-disconnected", directory: directory)
     }
 
+    /// The Wallet's balance trends (owner, 30 Nov 2026): each fills the meter
+    /// column, from the bars' left edge to just short of its figure, at one
+    /// width. Refuseless carries two equal readings, so its line is flat.
+    @Test func renderWalletTrends() async throws {
+        let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]!)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let now = GlanceFixtures.now
+        let refuseless = GlanceFixtures.balance("refuseless", .refuseless, "Refuseless", Decimal(string: "24.88")!)
+        let snapshots = GlancePresentation(snapshots: GlanceFixtures.batchWithWallet + [refuseless], now: now).walletSnapshots
+        let wallet = WalletPresentation(snapshots: snapshots, now: now)
+        func readings(_ values: [Decimal]) -> [BalancePoint] {
+            values.enumerated().map { BalancePoint(measuredAt: now.addingTimeInterval(Double($0.offset - values.count) * 600), value: $0.element) }
+        }
+        var series: [String: [BalancePoint]] = [:]
+        for row in wallet.rows {
+            guard let id = row.balanceSeriesID else { continue }
+            series[id] = row.vendor == .openrouter ? readings([9, 9, 8, 6, 6, 5, 5.45])
+                : readings([Decimal(string: "24.88")!, Decimal(string: "24.88")!])
+        }
+        try await save(WalletSection(presentation: wallet, balanceSeries: series, now: now)
+            .padding(Theme.edgeMargin).frame(width: PopoverRootView.popoverWidth).background(Theme.surface),
+            name: "wallet-trends", directory: directory)
+    }
+
     /// Design B avatars, the single spent red across Command Code and OpenCode
     /// Go, a named Claude row carrying the linked monthly credit, and an
     /// two OpenDesign Go workspace rows.

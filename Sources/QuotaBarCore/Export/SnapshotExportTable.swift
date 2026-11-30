@@ -27,7 +27,7 @@ public enum SnapshotExportTable {
         case .gemini, .antigravityClaude, .antigravityArgon: [.row1: "w1", .row2: "w2", .row3: "w3"]
         case .opencode:      [.row1: "5h", .row2: "weekly", .row3: "monthly"]
         case .copilot:       [.row1: "premium", .row2: "chat"]
-        case .openrouter, .deepseek: [:]
+        case .openrouter, .deepseek, .refuseless: [:]
         case .grok:          [.row1: "plan", .row2: "on_demand"]
         case .kiro:          [.row1: "monthly", .row2: "bonus", .row3: "overage"]
         case .devpass:

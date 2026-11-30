@@ -316,6 +316,38 @@ struct WalletPresentationTests {
         #expect(openRouter.tone == .normal)
     }
 
+    @Test("Refuseless's prepaid balance is a Wallet line with a trend, never a Subscriptions row or a gauge")
+    func refuselessBalanceLivesInTheWallet() throws {
+        let refuseless = F.balance("refuseless", .refuseless, "Refuseless", Decimal(string: "69.999906")!)
+        let snapshots = F.batch + [refuseless]
+
+        let grid = ProviderGridPresentation(snapshots: snapshots,
+                                            serviceOrder: ProviderDisplayPreferences.defaultOrder, now: now)
+        #expect(!grid.groups.contains { $0.id == .refuseless })
+        #expect(!grid.groups.flatMap(\.pools).contains { $0.id == "refuseless" })
+
+        let rows = WalletPresentation(snapshots: GlancePresentation(snapshots: snapshots, now: now).walletSnapshots,
+                                      now: now).rows
+        let line = try #require(rows.first { $0.id == "refuseless#balance" })
+        #expect(line.title == "Refuseless")
+        #expect(line.vendor == .refuseless)
+        #expect(line.figure == "$70.00" && line.figureRole == "left")
+        #expect(line.tone == .normal)
+        // A balance has no window: no meter, and its recorded series draws the trend.
+        #expect(line.meter == nil)
+        #expect(line.balanceSeriesID == BalanceSeries.of(refuseless)?.id)
+        #expect(line.balanceSeriesID != nil)
+    }
+
+    @Test("a Refuseless key that was never configured draws no Wallet line")
+    func unconfiguredRefuselessIsAbsent() {
+        let unconfigured = QuotaSnapshot(id: "refuseless", vendorId: .refuseless, displayName: "Refuseless",
+            category: .apiSpendAndCredits,
+            metric: .subscription(tierName: UnavailableReason.notConfigured.headline, renewalDate: nil),
+            status: .unavailable(.notConfigured), resetsAt: nil, lastUpdated: now, auxiliaryInfo: nil)
+        #expect(!WalletPresentation(snapshots: [unconfigured], now: now).rows.contains { $0.vendor == .refuseless })
+    }
+
     @Test("a balance that could not be read is still a Wallet line, saying why, and in Subscriptions nowhere")
     func unreadableBalanceStaysVisible() throws {
         // The placeholder `QuotaManager.unavailableSnapshot` builds before a

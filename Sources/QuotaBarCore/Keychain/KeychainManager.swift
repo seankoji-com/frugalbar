@@ -736,6 +736,21 @@ public enum CredentialStore {
             else { return nil }
             return key
 
+        case .refuseless:
+            // REFUSELESS_API_KEY (the variable the vendor's own docs use) or
+            // the OpenCode auth.json entry for a `refuseless` provider.
+            if let env = ProcessInfo.processInfo.environment["REFUSELESS_API_KEY"], !env.isEmpty {
+                return env
+            }
+            let url = URL(fileURLWithPath: NSHomeDirectory())
+                .appendingPathComponent(".local/share/opencode/auth.json")
+            guard let data = try? Data(contentsOf: url),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let entry = json["refuseless"] as? [String: Any],
+                  let key = entry["key"] as? String
+            else { return nil }
+            return key
+
         case .gemini, .antigravityClaude, .antigravityArgon:
             // Deliberately nothing. The Gemini provider reads Antigravity
             // subscription quota from the Cloud Code API, which takes a Google
@@ -1050,6 +1065,7 @@ extension CredentialStore {
         case .copilot:       "OpenCode auth.json"
         case .openrouter:    "OpenCode auth.json"
         case .deepseek:      "OpenCode auth.json"
+        case .refuseless:    "OpenCode auth.json"
         case .grok:          "grok CLI auth.json"
         case .kiro:          "kiro-cli state database"
         case .devpass:       "DevPass dashboard key"

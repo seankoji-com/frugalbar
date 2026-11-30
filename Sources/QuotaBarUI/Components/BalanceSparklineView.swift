@@ -13,7 +13,10 @@ import QuotaBarCore
 struct BalanceSparklineView: View {
 
     let presentation: BalanceSparklinePresentation
-    var width: CGFloat = 46
+    /// nil fills whatever the parent offers. The Wallet passes nil so every
+    /// trend runs the full width of its column; the inline strip in a provider
+    /// row keeps the compact 46pt.
+    var width: CGFloat? = 46
     var height: CGFloat = 16
     var tint: Color = Theme.onSurfaceVariant.opacity(0.85)
 

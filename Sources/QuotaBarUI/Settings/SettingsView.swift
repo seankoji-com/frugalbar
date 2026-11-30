@@ -82,6 +82,10 @@ public struct SettingsView: View {
               placeholder: "sk-…",
               note: "Prepaid credit balance. Discovered from DEEPSEEK_API_KEY "
                   + "or OpenCode auth.json when CLI discovery is on."),
+        .init(id: .refuseless, label: "Refuseless",
+              placeholder: "abl_…",
+              note: "Prepaid credit balance (paid credit only). Discovered from REFUSELESS_API_KEY "
+                  + "or OpenCode auth.json when CLI discovery is on."),
         .init(id: .grok, label: "Grok",
               placeholder: "Grok CLI access token",
               note: "Discovered from ~/.grok/auth.json when CLI discovery is on. "
@@ -199,9 +203,9 @@ public struct SettingsView: View {
         _selection = State(initialValue: initialPane)
     }
 
-    /// OpenRouter and DeepSeek meter money, not a window, so they never reset.
+    /// OpenRouter, DeepSeek and Refuseless meter money, not a window, so they never reset.
     private static let resetAlertCandidates =
-        VendorIdentifier.allCases.filter { $0 != .openrouter && $0 != .deepseek }
+        VendorIdentifier.allCases.filter { $0 != .openrouter && $0 != .deepseek && $0 != .refuseless }
 
     private func resetAlertBinding(for vendor: VendorIdentifier) -> Binding<Bool> {
         Binding(
@@ -1467,6 +1471,7 @@ public struct SettingsView: View {
         case .githubRest:  provider = GitHubRestProvider(token: key)
         case .openrouter:  provider = OpenRouterProvider(apiKey: key)
         case .deepseek:    provider = DeepSeekProvider(apiKey: key)
+        case .refuseless:  provider = RefuselessProvider(apiKey: key)
         // Gemini has no key slot — it is connected through the OAuth button
         // above — but the switch must stay exhaustive.
         case .gemini:      provider = GeminiQuotaProvider(accessToken: key)
