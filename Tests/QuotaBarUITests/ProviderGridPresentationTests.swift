@@ -25,7 +25,8 @@ struct ProviderGridPresentationTests {
         // missing without Claude's `five_hour: null`, so it is a lost reading
         // and brings nothing. Account 1's spent week counts at zero, Account
         // 2's full 5H window and Secondary's zero.
-        #expect(claude.summary(for: .fiveHour) == .average(remaining: (0.0 + 0 + 1) / 3, reported: 3, count: 4))
+        let claudeFiveHour: Double = (0 + 0 + 1) / 3
+        #expect(claude.summary(for: .fiveHour) == .average(remaining: claudeFiveHour, reported: 3, count: 4))
         #expect(claude.pools[0].windows[.fiveHour] == nil)
         #expect(claude.standInCount(for: .fiveHour) == 0)
         #expect(claude.summary(for: .monthly) == nil)
@@ -98,7 +99,8 @@ struct ProviderGridPresentationTests {
         // Primary has no 5H window, so its untouched week stands in for it;
         // averaging only the two spent pools drew this group as 100% used
         // beside a green dot (owner, 2 Dec 2026).
-        #expect(group.summary(for: .fiveHour) == .average(remaining: 1.0 / 3, reported: 3, count: 3))
+        let primaryWeek: Double = 1.0 / 3
+        #expect(group.summary(for: .fiveHour) == .average(remaining: primaryWeek, reported: 3, count: 3))
         #expect(group.inactiveWindowAvailability(for: .fiveHour).contains("1 pool available"))
 
         #expect(group.standInCount(for: .fiveHour) == 1)
