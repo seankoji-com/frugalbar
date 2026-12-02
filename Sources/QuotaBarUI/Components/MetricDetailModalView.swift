@@ -965,7 +965,7 @@ public struct MetricDetailModalView: View {
             if burndown.projection != nil {
                 HStack(spacing: 5) {
                     legendDashSwatch(
-                        color: burndown.runOutVerdict(now: now).warns ? Theme.error : Theme.tertiary,
+                        color: burndown.runOutVerdict(now: now).warns ? Theme.error : Theme.cautionFill,
                         dash: [1.5, 2.5],
                         lineWidth: 1.5
                     )

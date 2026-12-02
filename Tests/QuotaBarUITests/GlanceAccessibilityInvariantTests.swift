@@ -13,7 +13,7 @@ struct GlanceAccessibilityInvariantTests {
 
     // MARK: - WCAG 2.1 Luminance & Contrast
 
-    private struct SRGB {
+    private struct SRGB: Equatable {
         let r: Double
         let g: Double
         let b: Double
@@ -286,13 +286,31 @@ struct GlanceAccessibilityInvariantTests {
              resolve(TokenUsageChartView.layerColor(vendor).opacity(TokenUsageChartView.layerOpacity(light: lightMode))).over(surface),
              surface)
         }
+        // History's pace card: the allowance bar's fill on its track, which
+        // sits on the card. Amber here is the fill token, not the text one.
+        let paceTrack = resolve(Theme.surfaceContainerHigh).over(card)
+        let paceFills = [HistoryPresentation.PaceStatus.aheadOfPace, .onPace, .underPace].map { status in
+            ("History \(status) allowance fill on its track", resolve(HistoryRootView.paceFillColor(status)), paceTrack)
+        }
         // The stale badge's warning glyph on its own wash.
         let staleGlyph = [("stale badge glyph on its wash", resolve(Theme.tertiary), resolve(Theme.tertiary.opacity(0.16)).over(card))]
 
-        for (label, fg, bg) in pairs + rails + markers + layers + staleGlyph {
+        for (label, fg, bg) in pairs + rails + markers + layers + paceFills + staleGlyph {
             let ratio = contrastRatio(foreground: fg, background: bg)
             #expect(ratio >= 3.0, "\(mode): \(label) measured \(String(format: "%.2f", ratio)):1 (required >= 3.0:1)")
         }
+    }
+
+    /// Amber is two tokens in light mode. A bar takes the fill amber: the
+    /// text amber also clears 3:1 on the track, so contrast alone cannot
+    /// catch the bar turning brown again.
+    @Test("History's ahead-of-pace bar uses the fill amber, not the text amber, in light mode")
+    func paceBarUsesFillAmberInLight() {
+        let bar = resolve(HistoryRootView.paceFillColor(.aheadOfPace), appearance: .aqua)
+        let textAmber = resolve(Theme.tertiary, appearance: .aqua)
+        let fillAmber = resolve(Theme.cautionFill, appearance: .aqua)
+        #expect(bar != textAmber)
+        #expect(bar == fillAmber)
     }
 
     // MARK: - Reduce Motion Compliance
