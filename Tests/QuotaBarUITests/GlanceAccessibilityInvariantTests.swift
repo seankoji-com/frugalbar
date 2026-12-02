@@ -180,7 +180,16 @@ struct GlanceAccessibilityInvariantTests {
                     ("unselected chip label", resolve(Theme.onSurfaceVariant), surface)]
         }
 
-        for (label, fg, bg) in pairs + chips {
+        // The stale-count badge on a group header: its count on the badge's
+        // amber wash, on a collapsed row and on an open group's header.
+        let headers = [("row", card),
+                       ("open header", resolve(Theme.onSurface.opacity(ProviderGridView.openHeaderTint)).over(containerHigh)),
+                       ("hovered open header", resolve(Theme.onSurface.opacity(ProviderGridView.openHeaderHoverTint)).over(containerHigh))]
+        let badges = headers.map { name, ground in
+            ("stale badge count on \(name)", resolve(Theme.onSurface), resolve(Theme.tertiary.opacity(0.16)).over(ground))
+        }
+
+        for (label, fg, bg) in pairs + chips + badges {
             let ratio = contrastRatio(foreground: fg, background: bg)
             #expect(ratio >= 4.5, "\(mode): \(label) measured \(String(format: "%.2f", ratio)):1 (required >= 4.5:1)")
         }
@@ -269,7 +278,18 @@ struct GlanceAccessibilityInvariantTests {
                      resolve(EventsPresentation.kindTint(kind).opacity(0.16)).over(surface))]
         }
 
-        for (label, fg, bg) in pairs + rails + markers {
+        // The Tokens chart's stacked layers, at the opacity this appearance
+        // draws them, on the widget panel.
+        let lightMode = Self.appearance == .aqua
+        let layers = TokenUsagePresentation.tokenVendors.map { vendor in
+            ("\(vendor) token layer on widget panel",
+             resolve(TokenUsageChartView.layerColor(vendor).opacity(TokenUsageChartView.layerOpacity(light: lightMode))).over(surface),
+             surface)
+        }
+        // The stale badge's warning glyph on its own wash.
+        let staleGlyph = [("stale badge glyph on its wash", resolve(Theme.tertiary), resolve(Theme.tertiary.opacity(0.16)).over(card))]
+
+        for (label, fg, bg) in pairs + rails + markers + layers + staleGlyph {
             let ratio = contrastRatio(foreground: fg, background: bg)
             #expect(ratio >= 3.0, "\(mode): \(label) measured \(String(format: "%.2f", ratio)):1 (required >= 3.0:1)")
         }

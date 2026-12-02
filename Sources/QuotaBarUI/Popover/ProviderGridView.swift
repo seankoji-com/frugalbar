@@ -375,10 +375,14 @@ struct ProviderGridView: View {
                         HStack(spacing: 2) {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .font(.system(size: 7.5, weight: .bold))
+                                .foregroundStyle(Theme.tertiary)
+                            // Text colour, not amber: amber on its own wash
+                            // measured 3.8:1 in light mode (review of 2 Dec
+                            // 2026). The glyph and wash carry the warning.
                             Text("\(staleBadgeCount)")
                                 .font(.system(size: 9, weight: .bold).monospacedDigit())
+                                .foregroundStyle(Theme.onSurface)
                         }
-                        .foregroundStyle(Theme.tertiary)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
                         .background(Capsule().fill(Theme.tertiary.opacity(0.16)))
