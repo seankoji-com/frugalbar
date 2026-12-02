@@ -227,20 +227,65 @@ jobs:
   # -warnings-as-errors while the pinned Xcode 16 job stayed green. This job
   # uses the newest Xcode on the newest hosted image and is allowed to fail,
   # so it reports breakage without blocking merges.
+  #
+  # The allowance is on the toolchain steps, not the job. A job-level
+  # `continue-on-error` only turns the workflow run green: the job's own check
+  # run still concludes `failure`, and the org gatekeeper
+  # (`gatekeeper / all-checks-passed`) blocks on any failing check run. That
+  # held PR #245's auto-merge until a rerun passed. Here each toolchain step
+  # continues on error (a step timeout included), so the check run ends
+  # `success`, and the last step reports the failure as a warning annotation
+  # and in the job summary. Checkout and the 20-minute job timeout still fail
+  # the job: those are runner problems, not toolchain findings.
   build-and-test-latest-xcode:
     name: Build & Test (latest Xcode, allowed to fail)
     runs-on: macos-latest
     timeout-minutes: 20
-    continue-on-error: true
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Select newest installed Xcode
+        id: select-xcode
+        continue-on-error: true
         run: scripts/select-xcode.sh
 
       - name: Build (warnings are errors)
+        id: build
+        if: steps.select-xcode.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 8
         run: swift build -c debug --build-tests -Xswiftc -warnings-as-errors
 
       - name: Run tests
+        id: tests
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 9
         run: scripts/run-swift-tests.sh
+
+      # `outcome` is each step's result before `continue-on-error` applied.
+      # A step that never ran reports `skipped`, so only the first failure
+      # in the chain is named.
+      - name: Report toolchain result
+        if: always()
+        env:
+          SELECT_OUTCOME: ${{ steps.select-xcode.outcome }}
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          TESTS_OUTCOME: ${{ steps.tests.outcome }}
+        run: |
+          failed=""
+          [ "$SELECT_OUTCOME" = "success" ] || failed="Select newest installed Xcode ($SELECT_OUTCOME)"
+          [ -n "$failed" ] || [ "$BUILD_OUTCOME" = "success" ] || failed="Build ($BUILD_OUTCOME)"
+          [ -n "$failed" ] || [ "$TESTS_OUTCOME" = "success" ] || failed="Run tests ($TESTS_OUTCOME)"
+          if [ -z "$failed" ]; then
+            echo "Latest Xcode: build and tests passed." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "::warning title=Latest Xcode (advisory)::${failed} failed on the newest Xcode. This does not block merging; check whether it is a new toolchain break or a known flake."
+          {
+            echo "### Latest Xcode: advisory failure"
+            echo
+            echo "**${failed}** failed on the newest installed Xcode. This job does not block merging."
+            echo "Open the failing step's log above to tell a toolchain break from a known flake."
+          } >> "$GITHUB_STEP_SUMMARY"
