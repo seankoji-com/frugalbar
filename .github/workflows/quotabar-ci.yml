@@ -59,6 +59,9 @@ jobs:
       - name: Verify Gemini proof failure bookkeeping offline
         run: python3 scripts/test_verify_gemini_regression.py
 
+      - name: Verify the Strata exporter offline
+        run: /usr/bin/python3 scripts/test_strata_usage_export.py
+
       # Warnings are how this project's defects announced themselves; treat
       # them as failures so the zero-warning state cannot silently rot.
       - name: Build (warnings are errors)

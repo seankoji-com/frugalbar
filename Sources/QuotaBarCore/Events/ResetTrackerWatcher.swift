@@ -140,7 +140,7 @@ public struct ResetTrackerWatcher: Sendable {
             fetched = true
             events += resets
                 .filter { tracker.vendors.contains($0.vendorId) && vendors.contains($0.vendorId) }
-                .map { Self.event(for: $0, tracker: tracker, now: now, timeZone: timeZone, locale: locale) }
+                .compactMap { Self.event(for: $0, tracker: tracker, now: now, timeZone: timeZone, locale: locale) }
         }
         return PendingPoll(events: events, fetched: fetched, commit: {})
     }
@@ -153,7 +153,10 @@ public struct ResetTrackerWatcher: Sendable {
         now: Date,
         timeZone: TimeZone = .current,
         locale: Locale = .current
-    ) -> AIEvent {
+    ) -> AIEvent? {
+        // The event store persists whole seconds. A reset in the poll's
+        // own second cannot be distinguished from an old clamped date.
+        guard Int64(reset.landedAt.timeIntervalSince1970) < Int64(now.timeIntervalSince1970) else { return nil }
         var detail = reset.note.map { truncated($0) } ?? ""
         if reset.isBanked, let until = reset.usableUntil {
             // With the time, in the user's zone: the vendor's own wording is
@@ -168,9 +171,7 @@ public struct ResetTrackerWatcher: Sendable {
             vendorId: reset.vendorId,
             title: title(for: reset),
             detail: detail.isEmpty ? nil : detail,
-            // Never in the future: a tracker dated ahead of our clock must not
-            // sort above everything else as "just now" for days.
-            occurredAt: min(reset.landedAt, now),
+            occurredAt: reset.landedAt,
             observedAt: now,
             source: .resetTracker(name: tracker.name),
             url: reset.url

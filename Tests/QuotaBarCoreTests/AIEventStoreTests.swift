@@ -119,13 +119,14 @@ struct AIEventStoreTests {
         vendor: VendorIdentifier = .openai,
         occurredAt: TimeInterval = 1_700_000_000,
         source: AIEventSource = .quotaPoll,
-        url: URL? = nil
+        url: URL? = nil,
+        observedDelay: TimeInterval = 5
     ) -> AIEvent {
         AIEvent(
             id: id, kind: kind, vendorId: vendor,
             title: "title \(id)", detail: "detail \(id)",
             occurredAt: Date(timeIntervalSince1970: occurredAt),
-            observedAt: Date(timeIntervalSince1970: occurredAt + 5),
+            observedAt: Date(timeIntervalSince1970: occurredAt + observedDelay),
             source: source, url: url
         )
     }
@@ -165,6 +166,54 @@ struct AIEventStoreTests {
         #expect(stored.count == 1)
         #expect(stored.first?.observedAt == original.observedAt)
         #expect(stored.first?.title == original.title)
+    }
+
+    @Test("Reset News applies date and provenance filters before its three-row cap")
+    func resetNewsFiltersBeforeLimiting() async throws {
+        let store = makeIsolatedStore()
+        let time: TimeInterval = 1_800_000_000
+        let tracker = AIEventSource.resetTracker(name: "claude-resets")
+        try await store.recordEvents([
+            event("future", kind: .vendorReset, occurredAt: time + 100, source: tracker),
+            event("clamped", kind: .vendorReset, occurredAt: time - 1, source: tracker, observedDelay: 0),
+            event("rollover", occurredAt: time - 2),
+            event("invalid-source", kind: .vendorReset, occurredAt: time - 3),
+            event("restored", kind: .usageRestored, occurredAt: time - 4),
+            event("landed", kind: .vendorReset, occurredAt: time - 5, source: tracker),
+            event("credit", kind: .resetCreditGranted, occurredAt: time - 6),
+            event("fourth", kind: .usageRestored, occurredAt: time - 20),
+            event("expired", kind: .resetCreditGranted, occurredAt: time - 8 * 86_400),
+        ])
+
+        let recent = try await store.fetchResetNews(now: Date(timeIntervalSince1970: time))
+        #expect(recent.map(\.id) == ["restored", "landed", "credit"])
+        let nextWeek = try await store.fetchResetNews(now: Date(timeIntervalSince1970: time + 8 * 86_400))
+        #expect(nextWeek.isEmpty)
+    }
+
+    @Test("a landed replay repairs a legacy tracker date without inserting or re-announcing it")
+    func resetNewsRevalidatesLegacyDate() async throws {
+        let store = makeIsolatedStore()
+        let time: TimeInterval = 1_800_000_000
+        let now = Date(timeIntervalSince1970: time)
+        let tracker = AIEventSource.resetTracker(name: "claude-resets")
+        let ambiguous = event("reset", kind: .vendorReset, occurredAt: time - 40, source: tracker, observedDelay: 0)
+        try await store.recordEvents([ambiguous])
+        #expect(try await store.fetchResetNews(now: now).isEmpty)
+
+        let wrongSource = event("reset", kind: .vendorReset, occurredAt: time - 30,
+                                source: .resetTracker(name: "other"))
+        let stillAmbiguous = event("reset", kind: .vendorReset, occurredAt: time - 10,
+                                   source: tracker, observedDelay: 0)
+        #expect(try await store.recordEvents([wrongSource, stillAmbiguous]).isEmpty)
+        #expect(try await store.fetchEvents() == [ambiguous])
+
+        let verified = event("reset", kind: .vendorReset, occurredAt: time - 20, source: tracker)
+        #expect(try await store.recordEvents([verified]).isEmpty)
+        #expect(try await store.fetchResetNews(now: now) == [verified])
+        let replay = event("reset", kind: .vendorReset, occurredAt: time - 19, source: tracker)
+        #expect(try await store.recordEvents([replay]).isEmpty)
+        #expect(try await store.fetchEvents() == [verified])
     }
 
     @Test("every field round-trips, including a nil detail and a URL")

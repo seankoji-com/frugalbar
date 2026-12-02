@@ -23,8 +23,8 @@ extension QuotaHistoryStore {
     /// The return value is the notification contract: a caller that fires a
     /// banner for every element of the returned array fires each event once,
     /// however many polls re-derive it and however often the app restarts.
-    /// An event already on disk is left untouched — including its `observedAt`
-    /// — so the record keeps when the fact was *first* seen.
+    /// A replay can repair an ambiguous tracker date, but it remains the same
+    /// event and is never returned to the notification caller as new.
     @discardableResult
     public func recordEvents(_ events: [AIEvent]) async throws -> [AIEvent] {
         try await ensureOpen()
@@ -44,6 +44,12 @@ extension QuotaHistoryStore {
             """
             let stmt = try db.prepare(sql: sql)
             defer { db.finalize(stmt) }
+            let repair = try db.prepare(sql: """
+                UPDATE event SET occurred_at = ?, observed_at = ?
+                WHERE id = ? AND vendor = ? AND source = ?
+                  AND kind = 'vendor_reset' AND occurred_at >= observed_at;
+                """)
+            defer { db.finalize(repair) }
 
             var inserted: [AIEvent] = []
             // Within one batch two candidates can share an id (two bars of
@@ -70,6 +76,20 @@ extension QuotaHistoryStore {
                 }
                 if db.changesInLastStatement() > 0 {
                     inserted.append(event)
+                } else if event.kind == .vendorReset, case .resetTracker = event.source {
+                    let landed = Int64(event.occurredAt.timeIntervalSince1970)
+                    let observed = Int64(event.observedAt.timeIntervalSince1970)
+                    // The old future-date clamp stored both timestamps in the
+                    // same second. Require an independently earlier landed
+                    // second from the same tracker before correcting the row.
+                    guard landed < observed else { continue }
+                    sqlite3_reset(repair)
+                    try db.bindInt64(repair, 1, landed)
+                    try db.bindInt64(repair, 2, observed)
+                    try db.bindText(repair, 3, event.id)
+                    try db.bindText(repair, 4, event.vendorId.rawValue)
+                    try db.bindText(repair, 5, event.source.rawValue)
+                    _ = try db.step(repair)
                 }
             }
 
@@ -109,11 +129,34 @@ extension QuotaHistoryStore {
         since: Date? = nil,
         limit: Int? = nil
     ) async throws -> [AIEvent] {
+        try await readEvents(vendor: vendor, instanceID: instanceID, kinds: kinds, since: since, limit: limit)
+    }
+
+    /// The three newest unusual resets in the past week. Filter before the
+    /// limit so routine events and ambiguous legacy tracker dates take no slots.
+    public func fetchResetNews(now: Date) async throws -> [AIEvent] {
+        try await readEvents(
+            kinds: [.vendorReset, .usageRestored, .resetCreditGranted],
+            since: now.addingTimeInterval(-7 * 86_400),
+            limit: 3,
+            resetNewsAt: now
+        )
+    }
+
+    private func readEvents(
+        vendor: VendorIdentifier? = nil,
+        instanceID: String? = nil,
+        kinds: Set<AIEventKind>?,
+        since: Date?,
+        limit: Int?,
+        resetNewsAt: Date? = nil
+    ) async throws -> [AIEvent] {
         try await ensureOpen()
 
         let vendorString = vendor?.rawValue
         let kindStrings = kinds.map { $0.map(\.rawValue).sorted() }
         let sinceEpoch = since.map { Int64($0.timeIntervalSince1970) }
+        let untilEpoch = resetNewsAt.map { Int64($0.timeIntervalSince1970) }
         let instanceKeys = instanceID.map { instanceKeyLookup($0) }
 
         return try await database.perform { db -> [AIEvent] in
@@ -142,6 +185,13 @@ extension QuotaHistoryStore {
                 }
             }
             if sinceEpoch != nil { conditions.append("occurred_at >= ?") }
+            if untilEpoch != nil {
+                conditions.append("occurred_at <= ?")
+                conditions.append("""
+                    ((kind = 'vendor_reset' AND source LIKE 'tracker:%' AND occurred_at < observed_at)
+                     OR (kind != 'vendor_reset' AND source = 'quota-poll'))
+                    """)
+            }
 
             var sql = """
             SELECT id, kind, vendor, instance_id, title, detail, occurred_at, observed_at, source, url
@@ -177,6 +227,9 @@ extension QuotaHistoryStore {
             if let sinceEpoch {
                 try db.bindInt64(stmt, bindIdx, sinceEpoch)
                 bindIdx += 1
+            }
+            if let untilEpoch {
+                try db.bindInt64(stmt, bindIdx, untilEpoch)
             }
 
             var results: [AIEvent] = []

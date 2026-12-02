@@ -40,6 +40,8 @@ public struct HistoryRootView: View {
     /// Retained per-source scan diagnostics, read before the records so a
     /// malformed or incomplete source is named rather than silently averaged.
     @State private var activitySources: [ActivitySourceStatus] = []
+    @State private var strataReport: StrataUsageReport?
+    @State private var strataReadFailed = false
     @State private var segments: [HistoryPresentation.TimelineSegment] = []
     /// What the timeline says when `segments` is empty: no polls recorded,
     /// or polls that returned no figure.
@@ -82,6 +84,7 @@ public struct HistoryRootView: View {
     private let tabRequest: HistoryTabRequest?
     private let subjectSource: @MainActor () -> (subjects: [HistoryOverviewPresentation.Subject], hidden: [String])
     private let activityStatus: (@Sendable () async -> ActivityIngestionEngine.Status?)?
+    private let strataUsageURL: URL?
     /// The clock every reload reads. Production leaves it at the real current
     /// instant; the activity evidence route passes its fixture reference so the
     /// hosted view queries the window the fixture describes instead of the
@@ -173,6 +176,7 @@ public struct HistoryRootView: View {
         tabRequest: HistoryTabRequest? = nil,
         subjectSource: (@MainActor () -> (subjects: [HistoryOverviewPresentation.Subject], hidden: [String]))? = nil,
         activityStatus: (@Sendable () async -> ActivityIngestionEngine.Status?)? = nil,
+        strataUsageURL: URL? = nil,
         clock: (@Sendable () -> Date)? = nil,
         loadObserver: (@MainActor (ReloadedState) -> Void)? = nil,
         sampleMode: SampleModeConfiguration = .userPreference
@@ -182,6 +186,7 @@ public struct HistoryRootView: View {
         self.sampleModeConfiguration = sampleMode
         self.tabRequest = tabRequest
         self.activityStatus = activityStatus
+        self.strataUsageURL = strataUsageURL
         self.clock = clock ?? { Date() }
         self.loadObserver = loadObserver
         self.subjectSource = subjectSource ?? {
@@ -281,8 +286,14 @@ public struct HistoryRootView: View {
                                 }
                                 telemetryCard
                             }
+                            if !isSampleMode, strataReport != nil || strataReadFailed {
+                                StrataUsageCard(report: strataReport, readFailed: strataReadFailed)
+                            }
                         }
                         .padding(16)
+                    }
+                    .task(id: isSampleMode ? nil : dataSerial) {
+                        await reloadStrataUsage()
                     }
                 }
             case .events:
@@ -1092,6 +1103,24 @@ public struct HistoryRootView: View {
     }
 
     // MARK: - Data Reload
+
+    private func reloadStrataUsage() async {
+        guard !isSampleMode, let strataUsageURL else { return }
+        let now = clock()
+        let result = await Task.detached(priority: .utility) {
+            StrataUsageReport.read(from: strataUsageURL, now: now)
+        }.value
+        guard !Task.isCancelled else { return }
+        switch result {
+        case .report(let report):
+            strataReport = report
+            strataReadFailed = false
+        case .missing:
+            strataReadFailed = strataReport != nil
+        case .failed:
+            strataReadFailed = true
+        }
+    }
 
     private func reloadData() async {
         let key = reloadKey

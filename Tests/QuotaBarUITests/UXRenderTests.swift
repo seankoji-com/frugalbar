@@ -11,6 +11,67 @@ import WebKit
 @Suite("UX renders", .enabled(if: ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"] != nil))
 @MainActor
 struct UXRenderTests {
+    @Test func renderStrataUsage() async throws {
+        let output = try #require(ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"])
+        let directory = URL(fileURLWithPath: output)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let report = try #require(StrataUsageReport.decode(Data("""
+            {"version":1,"generatedAt":"2026-12-02T11:01:00Z",
+             "windowStart":"2026-11-25T11:00:00Z","windowEnd":"2026-12-02T11:00:00Z",
+             "routes":[{"requested":"review-flash","servedBy":"strata-review-flash",
+                        "requests":25,"inputTokens":240001,"outputTokens":null}]}
+            """.utf8), now: Date(timeIntervalSince1970: 1_800_000_000)))
+        for light in [false, true] {
+            try await save(
+                StrataUsageCard(report: report, readFailed: true).frame(width: 380),
+                name: light ? "strata-usage-light" : "strata-usage", directory: directory, light: light
+            )
+        }
+        let words = try renderedText("strata-usage", directory: directory)
+        for label in ["Recorded Strata usage", "Last reading", "Unverified", "Unknown"] {
+            #expect(words.contains { $0.contains(label) })
+        }
+    }
+
+    @Test func renderResetNews() async throws {
+        let output = try #require(ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"])
+        let directory = URL(fileURLWithPath: output)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let now = Date(timeIntervalSince1970: 1_796_185_800)
+        let zone = try #require(TimeZone(identifier: "Australia/Sydney"))
+        let restored = AIEvent(
+            id: "restore", kind: .usageRestored, vendorId: .openai,
+            title: "Codex weekly usage restored",
+            detail: "Used fell from 100% to 0% and the window restarted early; one banked reset credit disappeared, so a reset token was likely used",
+            occurredAt: now, observedAt: now, source: .quotaPoll
+        )
+        let vendor = AIEvent(
+            id: "vendor", kind: .vendorReset, vendorId: .openai, title: "Codex reset", detail: nil,
+            occurredAt: now.addingTimeInterval(-240), observedAt: now,
+            source: .resetTracker(name: "claude-resets"), url: URL(string: "https://example.test/post")
+        )
+        for light in [false, true] {
+            let suffix = light ? "-light" : ""
+            for (name, state) in [
+                ("rows", ResetNewsState.loaded([restored, vendor])), ("empty", .loaded([])), ("failed", .readFailed),
+            ] {
+                try await save(
+                    ResetNewsSection(state: state, now: now)
+                        .environment(\.timeZone, zone)
+                        .padding(Theme.edgeMargin).frame(width: PopoverRootView.popoverWidth)
+                        .background(Theme.surface),
+                    name: "reset-news-\(name)\(suffix)", directory: directory, light: light
+                )
+            }
+        }
+        let rows = try renderedText("reset-news-rows", directory: directory)
+        #expect(rows.contains { $0.contains("Codex weekly usage restored") })
+        #expect(rows.contains { $0.contains("Vendor post") })
+        #expect(!rows.contains { $0.contains("likely used") })
+        #expect(try renderedText("reset-news-empty", directory: directory).contains { $0.contains("No unusual resets") })
+        #expect(try renderedText("reset-news-failed", directory: directory).contains { $0.contains("read reset history") })
+    }
+
     @Test func renderGoogleDeveloperGrant() async throws {
         let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]))
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
