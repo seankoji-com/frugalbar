@@ -202,6 +202,7 @@ public struct VendorAvatarView: View {
     let exhaustedReset: String?
     let showsResetOverlay: Bool
     let size: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(
         vendorId: VendorIdentifier,
@@ -303,6 +304,9 @@ public struct VendorAvatarView: View {
     enum ExhaustedStyle {
         static let logoSaturation: Double = 0
         static let logoOpacity: Double = 0.55
+        /// A grey logo at 55% on a near-white row was barely identifiable
+        /// under its tag (review of 2 Dec 2026); light mode keeps more of it.
+        static let logoOpacityLight: Double = 0.75
         /// Top-left, clear of the name column to the right.
         static let badgeOffset = CGSize(width: -10, height: -7)
         static let badgeFontSize: CGFloat = 9.5
@@ -339,11 +343,13 @@ public struct VendorAvatarView: View {
         let overlay = Self.overlay(status: status, isExhausted: isExhausted,
                                    exhaustedReset: exhaustedReset, showsResetOverlay: showsResetOverlay)
         let treatment = Self.logoTreatment(for: overlay)
+        let isExhaustedOverlay: Bool = if case .exhausted = overlay { true } else { false }
         ZStack(alignment: .topTrailing) {
             ZStack {
                 // Greyscale, not faded out: the vendor stays recognisable.
                 mark
-                    .opacity(treatment.opacity)
+                    .opacity(isExhaustedOverlay && colorScheme == .light
+                             ? ExhaustedStyle.logoOpacityLight : treatment.opacity)
 
                 if overlay == .struckThrough {
                     Image(systemName: Overlay.strikeSymbol)

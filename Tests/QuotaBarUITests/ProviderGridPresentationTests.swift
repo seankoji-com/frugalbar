@@ -20,11 +20,14 @@ struct ProviderGridPresentationTests {
         #expect(abs(amount - 0.3425) < 0.0001)
         // Secondary's spent week hides its 5H column from its row and empties
         // it in the group: a pool spent on the week has no 5H headroom. A pool
-        // with no 5H window brings its week instead (owner, 2 Dec 2026):
-        // Primary's 39% left, Account 1's spent week at zero, Account 2's full
-        // 5H window and Secondary's zero.
-        #expect(claude.summary(for: .fiveHour) == .average(remaining: (0.39 + 0 + 0 + 1) / 4, reported: 4, count: 4))
+        // with no 5H window brings its week instead (owner, 2 Dec 2026), but
+        // only when the vendor said the window is absent: Primary's 5H is
+        // missing without Claude's `five_hour: null`, so it is a lost reading
+        // and brings nothing. Account 1's spent week counts at zero, Account
+        // 2's full 5H window and Secondary's zero.
+        #expect(claude.summary(for: .fiveHour) == .average(remaining: (0 + 0 + 1) / 3, reported: 3, count: 4))
         #expect(claude.pools[0].windows[.fiveHour] == nil)
+        #expect(claude.standInCount(for: .fiveHour) == 0)
         #expect(claude.summary(for: .monthly) == nil)
 
         let deepSeek = try #require(grid.groups.first { $0.id == .deepseek })
@@ -98,21 +101,62 @@ struct ProviderGridPresentationTests {
         #expect(group.summary(for: .fiveHour) == .average(remaining: 1.0 / 3, reported: 3, count: 3))
         #expect(group.inactiveWindowAvailability(for: .fiveHour).contains("1 pool available"))
 
-        // A pool with no 5H window brings its week whether or not the vendor
-        // said the window is inactive; a stale reading or a spent week brings
-        // nothing.
+        #expect(group.standInCount(for: .fiveHour) == 1)
+        #expect(group.averageDetail(for: .fiveHour) == ", 2 of them spent, 1 has no 5-hour window and counts its longer one")
+
+        // Only a window Claude said is inactive may stand in: a 5H that was
+        // omitted or failed to decode is a lost reading, not headroom (review
+        // of 2 Dec 2026). A stale reading or a spent week brings nothing.
         var unverified = primary
         unverified.claudeFiveHourInactive = false
-        let unverifiedGroup = try #require(presentation([unverified, secondary]).groups.first)
-        #expect(unverifiedGroup.coverage(for: .fiveHour) == [true, false])
         var stale = primary
         stale.staleReading = .init(reason: .offline, at: now)
         var spent = primary
         spent.row1 = Fixtures.bar("WK", 1, resetsInHours: 168, windowHours: 168)
-        for unavailable in [stale, spent] {
+        for unavailable in [unverified, stale, spent] {
             let group = try #require(presentation([unavailable, secondary]).groups.first)
             #expect(group.coverage(for: .fiveHour) == [false, false])
         }
+        let lost = try #require(presentation([unverified, secondary]).groups.first)
+        #expect(lost.pools[0].headroom(for: .fiveHour) == nil)
+        #expect(lost.summary(for: .fiveHour) == .average(remaining: 0, reported: 1, count: 2))
+    }
+
+    @Test("a longer window the vendor blocked is spoken as blocked, not spent")
+    func blockedLongerWindowIsSpokenApart() throws {
+        let blockedWeek = Fixtures.snapshot("opencode:blocked", .opencode, "Blocked", [
+            Fixtures.bar("5H", 0.2, resetsInHours: 3, windowHours: 5),
+            DualBarMetrics(primaryFraction: 0.4, label: "WK", isBlocked: true,
+                           resetsAt: now.addingTimeInterval(100 * 3600), windowLength: 168 * 3600),
+        ])
+        let spentWeek = Fixtures.snapshot("commandcode:spent", .commandcode, "Spent", [
+            Fixtures.bar("5H", 0.2, resetsInHours: 3, windowHours: 5),
+            Fixtures.bar("WK", 1, resetsInHours: 100, windowHours: 168),
+        ])
+        let group = try #require(presentation([blockedWeek, spentWeek]).groups.first)
+        #expect(group.spentCount(for: .fiveHour) == 1)
+        #expect(group.blockedCount(for: .fiveHour) == 1)
+        #expect(group.averageDetail(for: .fiveHour) == ", 1 of them spent, 1 blocked")
+    }
+
+    @Test("a spent window whose reset has passed has no rail verdict")
+    func expiredSpentRailIsNeutral() throws {
+        let expired = Fixtures.claude(Fixtures.primary, [Fixtures.bar("WK", 1, resetsInHours: -0.1, windowHours: 168)])
+        let pool = ProviderGridPresentation.Pool(snapshot: expired, group: .claude, now: now)
+        #expect(pool.isAwaitingReset)
+        #expect(pool.health == .unknown)
+        #expect(try #require(presentation([expired]).groups.first).health == .unknown)
+    }
+
+    @Test("a blocked window stripes only the share the vendor measured")
+    func blockedBarStripesItsMeasuredShare() {
+        func window(_ fraction: Double?, blocked: Bool) -> GlancePresentation.Window {
+            GlancePresentation.window(for: DualBarMetrics(primaryFraction: fraction, label: "WK", isBlocked: blocked), now: now)
+        }
+        #expect(UsageBar.stripedShare(window(0.4, blocked: true)) == 0.4)
+        #expect(UsageBar.stripedShare(window(nil, blocked: true)) == 1)
+        #expect(UsageBar.stripedShare(window(1, blocked: false)) == 1)
+        #expect(UsageBar.stripedShare(window(0.4, blocked: false)) == nil)
     }
 
     @Test("a pool with no window in a column brings its next longer window, never a window nobody published")

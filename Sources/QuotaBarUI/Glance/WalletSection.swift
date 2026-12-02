@@ -73,11 +73,32 @@ struct UsageBar: View {
         // 100% reads as the same state as a spent pool row, not a solid red
         // fill that only colour separates from a nearly full one. The stripes
         // are never dimmed (see `SpentTrack`).
-        if window.isSpent {
+        if let share = Self.stripedShare(window), share < 1 {
+            // A window the vendor blocked at a measured share: the stripes
+            // cover what was used, so the bar and its "40% used" caption agree.
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Theme.surfaceContainerHighest)
+                    SpentTrack().frame(width: max(height, proxy.size.width * share))
+                    Capsule().strokeBorder(GlanceColors.trackEdge, lineWidth: 0.75)
+                }
+            }
+            .frame(height: height)
+            .accessibilityHidden(true)
+        } else if Self.stripedShare(window) != nil {
             SpentTrack().frame(height: height).accessibilityHidden(true)
         } else {
             meter
         }
+    }
+
+    /// How much of the track a spent window stripes: all of it when it is
+    /// exhausted or blocked with no figure, the measured share when the
+    /// vendor blocked it part-way. Nil when the window is not spent.
+    nonisolated static func stripedShare(_ window: GlancePresentation.Window) -> Double? {
+        guard window.isSpent else { return nil }
+        guard let used = window.used, !WindowGridPresentation.isExhausted(window.bar) else { return 1 }
+        return min(max(used, 0), 1)
     }
 
     private var meter: some View {
@@ -140,7 +161,7 @@ enum GlanceColors {
         if window.isSpent { return Theme.errorBold }
         guard let remaining = window.remaining else { return Theme.outline }
         if remaining < 0.10 { return Theme.error }
-        if isCaution(window) { return Theme.tertiary }
+        if isCaution(window) { return Theme.cautionFill }
         return Theme.healthy
     }
 

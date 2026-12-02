@@ -569,10 +569,15 @@ view: a tint or hover is `Theme.onSurface.opacity(_)`, and a new colour gets a
 light value as well as a dark one. Contrast figures quoted below are the dark
 values unless they say otherwise. `GlanceAccessibilityInvariantTests` measures
 every token pair under both appearances, so a light value that misses 4.5:1
-(text) or 3:1 (fills, tracks, edges) fails CI. The light amber (#a85800) is
-darker than its dark twin because a brighter one falls under 3:1 on the light
-track. The pace tick is a light core in a dark knockout in dark mode and the
-reverse in light, so over a fill whichever edge contrasts more carries it.
+(text) or 3:1 (fills, tracks, edges) fails CI. Amber is two tokens in light
+mode: `Theme.tertiary` (#9c5100) is text and clears 4.5:1 on a hovered row in an
+open group's card; `Theme.cautionFill` (#c86400) is bars and rails, which need
+only 3:1. One amber for both read as brown on a bar. The light track is pale
+(#e6e6ea) so that orange still clears 3:1 on it. The pace tick is a light core
+in a dark knockout in dark mode and the reverse in light, so over a fill
+whichever edge contrasts more carries it. A History filter chip's label is
+`onSurface` text, not its kind's tint: tint-on-wash missed 4.5:1 for most kinds
+in light mode, so the tint stays on the glyph, wash and border.
 `ActivityEvidenceRenderer` still renders dark on purpose: its images are
 evidence that has to match between runs.
 
@@ -698,9 +703,18 @@ its week has left. Leaving it out averaged the 5H column over only the spent
 pools and drew a group with a usable account as 100% used beside a green dot.
 Only the average reads the stand-in; the pool's own row still draws nothing in
 a column it does not publish, and a column no pool publishes stays blank. A
-spent window draws `SpentTrack` stripes wherever `UsageBar` or
-`DualBarProgressView` draws it — a group average, an inspector window — never a
-solid red fill (owner, 2 Dec 2026). Nothing on the card explains the dots or the ticks any
+missing window stands in only when the pool has none: Claude's 5H qualifies
+only with `claudeFiveHourInactive` (the vendor's `five_hour: null`), because an
+omitted or malformed 5H is a lost reading, and a lost reading drawn as the
+week's headroom is a synthesised figure. The spoken label says how many pools
+count a longer window, and names pools zeroed by a vendor block apart from
+spent ones (`Group.averageDetail`). A spent window draws `SpentTrack` stripes
+wherever `UsageBar` or `DualBarProgressView` draws it — a group average, an
+inspector window — never a solid red fill (owner, 2 Dec 2026). A window the
+vendor blocked part-way stripes only its measured share
+(`UsageBar.stripedShare`), so the bar agrees with its "40% used" caption. A
+row's rail asks freshness first: a spent window whose reset has passed is
+awaiting a reading and gets the neutral rail. Nothing on the card explains the dots or the ticks any
 more (owner, 26 Nov 2026): the row's spoken label says what each mark means, and
 the drawn legend made the card taller for a sentence nobody reads twice. The
 group's status counts ("2 usable · 3 blocked · 2 spent") are spoken, not drawn

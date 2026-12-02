@@ -97,18 +97,21 @@ struct ProviderGridView: View {
     static func railColor(_ health: ProviderGridPresentation.Health) -> Color {
         switch health {
         case .healthy: Theme.healthy
-        case .caution: Theme.tertiary
+        case .caution: Theme.cautionFill
         case .spent: Theme.errorBold
-        case .unknown: Theme.outline.opacity(0.5)
+        // No verdict: present, but fainter than any verdict colour.
+        case .unknown: Theme.outline.opacity(0.6)
         }
     }
 
-    private func rail(_ health: ProviderGridPresentation.Health, hovered: Bool) -> some View {
+    /// Full strength: at 80% the spent red fell under 3:1 on an open card.
+    /// Inside the card the rail stands clear of its 10pt corners.
+    private func rail(_ health: ProviderGridPresentation.Health, inCard: Bool) -> some View {
         Capsule()
-            .fill(Self.railColor(health).opacity(hovered ? 1 : 0.8))
+            .fill(Self.railColor(health))
             .frame(width: Self.railWidth)
-            .padding(.vertical, 5)
-            .padding(.leading, 1.5)
+            .padding(.vertical, inCard ? 8 : 5)
+            .padding(.leading, inCard ? 2.5 : 1.5)
             .accessibilityHidden(true)
     }
 
@@ -157,7 +160,7 @@ struct ProviderGridView: View {
                         // label still names it. The bar keeps the whole grid.
                         summaryCell(only.1, column: only.0,
                                     coverage: group.coverage(for: only.0),
-                                    spent: group.spentCount(for: only.0),
+                                    detail: group.averageDetail(for: only.0),
                                     availability: group.inactiveWindowAvailability(for: only.0),
                                     stale: group.pools.count == 1 && group.pools[0].isStale,
                                     dimmed: group.pools.count == 1 && !group.pools[0].isCurrent)
@@ -165,7 +168,7 @@ struct ProviderGridView: View {
                         columns { column in
                             if let summary = group.summary(for: column) {
                                 summaryCell(summary, column: column, coverage: group.coverage(for: column),
-                                            spent: group.spentCount(for: column),
+                                            detail: group.averageDetail(for: column),
                                             availability: group.inactiveWindowAvailability(for: column),
                                             stale: group.pools.count == 1 && group.pools[0].isStale,
                                             dimmed: group.pools.count == 1 && !group.pools[0].isCurrent)
@@ -180,12 +183,14 @@ struct ProviderGridView: View {
                     .accessibilityHidden(true)
             }
             .frame(minHeight: 48)
+            // Behind the content, so a spent avatar's countdown tag sits on
+            // top of the rail instead of being cut by it.
+            .background(alignment: .leading) { rail(group.health, inCard: inset > 0) }
             .background(
                 isExpanded
                     ? Theme.onSurface.opacity(isHovered ? 0.085 : 0.05)
                     : (isHovered ? Theme.rowHover : Color.clear)
             )
-            .overlay(alignment: .leading) { rail(group.health, hovered: isHovered) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -299,8 +304,8 @@ struct ProviderGridView: View {
             }
             .padding(.vertical, 6)
             .frame(minHeight: 40)
+            .background(alignment: .leading) { rail(pool.health, inCard: inset > 0) }
             .background(isHovered ? Theme.rowHover : Color.clear)
-            .overlay(alignment: .leading) { rail(pool.health, hovered: isHovered) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -442,9 +447,8 @@ struct ProviderGridView: View {
             let reset: Date?
             switch summary {
             case .average(let remaining, let reported, let count):
-                let spent = group.spentCount(for: column)
                 result = "\(GlancePresentation.usedPercentSpoken(1 - remaining)) used across \(reported) of \(count) pools"
-                    + (spent > 0 ? ", \(spent) of them spent" : "")
+                    + group.averageDetail(for: column)
                     + group.inactiveWindowAvailability(for: column)
                 reset = nil
             case .spent(let next, let exhausted, let blocked):
@@ -469,7 +473,7 @@ struct ProviderGridView: View {
 
     @ViewBuilder
     private func summaryCell(_ summary: ProviderGridPresentation.Summary, column: WindowColumn,
-                             coverage: [Bool], spent: Int, availability: String, stale: Bool,
+                             coverage: [Bool], detail: String, availability: String, stale: Bool,
                              dimmed: Bool = false) -> some View {
         switch summary {
         case .window(let window):
@@ -498,7 +502,7 @@ struct ProviderGridView: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(column.spokenName): \(GlancePresentation.usedPercentSpoken(1 - remaining)) used across \(reported) of \(count) pools"
-                + (spent > 0 ? ", \(spent) of them spent" : "") + availability)
+                + detail + availability)
         }
     }
 

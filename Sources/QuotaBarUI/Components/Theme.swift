@@ -48,8 +48,10 @@ public enum Theme {
     public static let surfaceContainer = adaptive(light: 0xf2f2f5, dark: 0x1e1f23)
     /// Also an open group's card: lifted in dark, a faint inset grey in light.
     public static let surfaceContainerHigh = adaptive(light: 0xf1f1f4, dark: 0x292a2e)
-    /// Usage tracks. Every quota fill clears 3:1 against it in both.
-    public static let surfaceContainerHighest = adaptive(light: 0xdcdce2, dark: 0x343539)
+    /// Usage tracks. Every quota fill clears 3:1 against it in both. The light
+    /// track is pale so an orange fill can still read as orange; its extent is
+    /// carried by the hairline edge (`GlanceColors.trackEdge`).
+    public static let surfaceContainerHighest = adaptive(light: 0xe6e6ea, dark: 0x343539)
     public static let surfaceContainerLowest = adaptive(light: 0xf8f8fa, dark: 0x0d0e12)
 
     // MARK: - Content colors
@@ -67,8 +69,13 @@ public enum Theme {
     /// light uses a deep green that still clears 3:1 on the track.
     public static let secondary = adaptive(light: 0x1a7f37, dark: 0x53e16f)
     public static let healthy = adaptive(light: 0x1a7f37, dark: 0x53e16f)
-    /// Warning amber. Light needs a burnt amber to read as text on white.
-    public static let tertiary = adaptive(light: 0xa85800, dark: 0xffb874)
+    /// Warning amber for text. Light needs a burnt amber to clear 4.5:1 on a
+    /// hovered row inside an open group's card.
+    public static let tertiary = adaptive(light: 0x9c5100, dark: 0xffb874)
+    /// Warning amber for fills and rails, which need 3:1, not 4.5:1. Light
+    /// mode keeps it orange: the text amber read as brown on a bar (review of
+    /// the 2 Dec 2026 light mode). Dark is the same as `tertiary`.
+    public static let cautionFill = adaptive(light: 0xc86400, dark: 0xffb874)
     public static let tertiaryContainer = adaptive(light: 0xd47b00, dark: 0xd47b00)
     /// Critical coral for text that is critically low but not spent.
     public static let error = adaptive(light: 0xb3261e, dark: 0xffb4ab)

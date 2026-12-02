@@ -130,6 +130,10 @@ struct GlanceAccessibilityInvariantTests {
             ("outline on open group card", resolve(Theme.outline), containerHigh),
             ("tertiary on open group card", resolve(Theme.tertiary), containerHigh),
             ("error on open group card", resolve(Theme.error), containerHigh),
+            // The same captions on a hovered row inside the card.
+            ("outline on hovered open group row", resolve(Theme.outline), resolve(Theme.rowHover).over(containerHigh)),
+            ("tertiary on hovered open group row", resolve(Theme.tertiary), resolve(Theme.rowHover).over(containerHigh)),
+            ("error on hovered open group row", resolve(Theme.error), resolve(Theme.rowHover).over(containerHigh)),
             ("outline on surface", resolve(Theme.outline), surface),
             ("outline on card", resolve(Theme.outline), card),
             ("outline on expandedRowBg", resolve(Theme.outline), expandedRowBg),
@@ -168,7 +172,15 @@ struct GlanceAccessibilityInvariantTests {
             ("systemSecondaryText on light Settings form", resolve(Theme.systemSecondaryText, appearance: .aqua), lightSettingsBg),
         ]
 
-        for (label, fg, bg) in pairs {
+        // A History filter chip's label: onSurface on a selected chip's 16%
+        // wash of its kind's tint, onSurfaceVariant on an unselected one.
+        let chips = AIEventKind.allCases.flatMap { kind -> [(String, SRGB, SRGB)] in
+            let wash = resolve(EventsPresentation.kindTint(kind).opacity(0.16)).over(surface)
+            return [("\(kind) selected chip label", resolve(Theme.onSurface), wash),
+                    ("unselected chip label", resolve(Theme.onSurfaceVariant), surface)]
+        }
+
+        for (label, fg, bg) in pairs + chips {
             let ratio = contrastRatio(foreground: fg, background: bg)
             #expect(ratio >= 4.5, "\(mode): \(label) measured \(String(format: "%.2f", ratio)):1 (required >= 4.5:1)")
         }
@@ -190,8 +202,8 @@ struct GlanceAccessibilityInvariantTests {
         let pairs: [(String, SRGB, SRGB)] = [
             ("healthy fill on card", resolve(Theme.healthy), card),
             ("healthy fill on track", resolve(Theme.healthy), track),
-            ("tertiary fill on card", resolve(Theme.tertiary), card),
-            ("tertiary fill on track", resolve(Theme.tertiary), track),
+            ("caution fill on card", resolve(Theme.cautionFill), card),
+            ("caution fill on track", resolve(Theme.cautionFill), track),
             ("error fill on card", resolve(Theme.error), card),
             ("error fill on track", resolve(Theme.error), track),
             ("errorBold fill on card", resolve(Theme.errorBold), card),
@@ -203,7 +215,7 @@ struct GlanceAccessibilityInvariantTests {
             ("pace marker (onSurface) on track", resolve(Theme.onSurface), track),
             // Over a fill the tick's knockout or its core is its edge.
             ("pace marker on healthy fill", tickEdge(on: resolve(Theme.healthy)), resolve(Theme.healthy)),
-            ("pace marker on tertiary fill", tickEdge(on: resolve(Theme.tertiary)), resolve(Theme.tertiary)),
+            ("pace marker on caution fill", tickEdge(on: resolve(Theme.cautionFill)), resolve(Theme.cautionFill)),
             ("pace marker on error fill", tickEdge(on: resolve(Theme.error)), resolve(Theme.error)),
             // A spent track's stripes against their own wash, and against the
             // row (hovered included), which carries the bar's shape.
@@ -218,9 +230,9 @@ struct GlanceAccessibilityInvariantTests {
              resolve(Theme.rowHover).over(card)),
             // A stale bar dims its track and fill but not its tick
             // (`UsageBar.dimmed`): the knockout against a dimmed fill.
-            ("pace marker on dimmed tertiary fill",
-             tickEdge(on: resolve(Theme.tertiary.opacity(UsageBar.dimmedOpacity)).over(card)),
-             resolve(Theme.tertiary.opacity(UsageBar.dimmedOpacity)).over(card)),
+            ("pace marker on dimmed caution fill",
+             tickEdge(on: resolve(Theme.cautionFill.opacity(UsageBar.dimmedOpacity)).over(card)),
+             resolve(Theme.cautionFill.opacity(UsageBar.dimmedOpacity)).over(card)),
             ("pace marker on stale healthy fill",
              tickEdge(on: resolve(Theme.healthy.opacity(0.55)).over(card)),
              resolve(Theme.healthy.opacity(0.55)).over(card)),
@@ -230,7 +242,24 @@ struct GlanceAccessibilityInvariantTests {
             ("open group card edge on card", resolve(ProviderGridView.cardEdge).over(card), card),
         ]
 
-        for (label, fg, bg) in pairs {
+        // Health rails, on a row and inside an open group's card. The
+        // neutral rail is deliberately faint: it carries no verdict.
+        let containerHigh = resolve(Theme.surfaceContainerHigh)
+        let rails = [ProviderGridPresentation.Health.healthy, .caution, .spent].flatMap { health in
+            [("\(health) rail on card", resolve(ProviderGridView.railColor(health)), card),
+             ("\(health) rail on open group card", resolve(ProviderGridView.railColor(health)), containerHigh)]
+        }
+        // Event markers on the History and inspector charts, and a selected
+        // chip's glyph on its own wash.
+        let markers = AIEventKind.allCases.flatMap { kind in
+            let tint = resolve(EventsPresentation.kindTint(kind))
+            return [("\(kind) marker on card", tint, card),
+                    ("\(kind) marker on chart well", tint, resolve(Theme.surfaceContainerLowest)),
+                    ("\(kind) chip glyph on its wash", tint,
+                     resolve(EventsPresentation.kindTint(kind).opacity(0.16)).over(surface))]
+        }
+
+        for (label, fg, bg) in pairs + rails + markers {
             let ratio = contrastRatio(foreground: fg, background: bg)
             #expect(ratio >= 3.0, "\(mode): \(label) measured \(String(format: "%.2f", ratio)):1 (required >= 3.0:1)")
         }

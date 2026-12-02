@@ -311,6 +311,14 @@ struct UXRenderTests {
         try await save(livePopover(rows, expanded: .claude, now: now)
             .padding(Theme.edgeMargin).frame(width: PopoverRootView.popoverWidth).background(Theme.surface),
             name: "claude-group-health-light", directory: directory, light: true)
+        // Every account spent: the group's countdown tag beside its rail
+        // inside the open card (review of 2 Dec 2026).
+        let allSpent = Array(rows.dropFirst())
+        for light in [false, true] {
+            try await save(livePopover(allSpent, expanded: .claude, now: now)
+                .padding(Theme.edgeMargin).frame(width: PopoverRootView.popoverWidth).background(Theme.surface),
+                name: "claude-group-all-spent\(light ? "-light" : "")", directory: directory, light: light)
+        }
     }
 
     @Test func renderAntigravityPools() async throws {

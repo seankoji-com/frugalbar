@@ -90,9 +90,35 @@ struct ProviderGridPresentation {
                 guard !window.bar.isBlocked else { return nil }
                 return window.isSpent || longerSpent ? 0 : window.remaining
             }
-            guard let next = windows.filter({ $0.key.rawValue > column.rawValue })
+            guard confirmsNoWindow(in: column),
+                  let next = windows.filter({ $0.key.rawValue > column.rawValue })
                 .min(by: { $0.key.rawValue < $1.key.rawValue })?.value else { return nil }
             return longerSpent ? 0 : next.remaining
+        }
+
+        /// Whether a missing window means the pool has none, rather than that
+        /// its reading was lost. Claude publishes `five_hour: null` for a
+        /// window not yet started and the decoder keeps that apart from an
+        /// omitted or malformed one (`claudeFiveHourInactive`); only the former
+        /// may stand in (review of 2 Dec 2026). Other vendors publish the
+        /// windows they meter, so an absent column is one they do not meter.
+        private func confirmsNoWindow(in column: WindowColumn) -> Bool {
+            guard snapshot.vendorId == .claude, column == .fiveHour else { return true }
+            return snapshot.claudeFiveHourInactive
+        }
+
+        /// This pool brings its longer window's headroom to `column`. A pool
+        /// at zero because that window is spent is counted as spent instead.
+        func standsIn(for column: WindowColumn) -> Bool {
+            windows[column] == nil && (headroom(for: column) ?? 0) > 0
+        }
+
+        /// It counts at zero in `column` because the vendor blocked a longer
+        /// window, not because the pool used it up.
+        func isZeroByBlock(in column: WindowColumn) -> Bool {
+            headroom(for: column) == 0
+                && windows[column]?.isSpent != true
+                && windows.contains { $0.key.rawValue > column.rawValue && $0.value.bar.isBlocked }
         }
 
         /// Availability in an inactive window belongs to the dots alone.
@@ -109,6 +135,9 @@ struct ProviderGridPresentation {
         /// describe now (stale, awaiting a reading, unreadable) has no verdict:
         /// failure must never render as health.
         var health: Health {
+            // Freshness first: a spent window whose reset has passed is
+            // awaiting a reading, not still spent (review of 2 Dec 2026).
+            guard isCurrent else { return .unknown }
             if isSpent { return .spent }
             guard isUsable else { return .unknown }
             if state == .onBonus { return .caution }
@@ -300,7 +329,36 @@ struct ProviderGridPresentation {
         /// spent longer window. They are the red dots that still count toward
         /// the average, and the spoken label says how many there are.
         func spentCount(for column: WindowColumn) -> Int {
-            pools.filter { $0.headroom(for: column) == 0 }.count
+            pools.filter { $0.headroom(for: column) == 0 && !$0.isZeroByBlock(in: column) }.count
+        }
+
+        /// Pools counted at 0 because the vendor blocked a longer window; the
+        /// spoken label names them apart from pools that used theirs up.
+        func blockedCount(for column: WindowColumn) -> Int {
+            pools.filter { $0.isZeroByBlock(in: column) }.count
+        }
+
+        /// Pools whose figure in this column is a longer window's, so the
+        /// spoken label can say the average borrows it.
+        func standInCount(for column: WindowColumn) -> Int {
+            pools.filter { $0.standsIn(for: column) }.count
+        }
+
+        /// What an averaged column's spoken label adds after "N% used across
+        /// R of C pools": how many count at zero and why, and how many bring a
+        /// longer window's figure. One wording for the row and the cell.
+        func averageDetail(for column: WindowColumn) -> String {
+            let spent = spentCount(for: column), blocked = blockedCount(for: column)
+            let standIns = standInCount(for: column)
+            var parts: [String] = []
+            if spent > 0 { parts.append("\(spent) of them spent") }
+            if blocked > 0 { parts.append("\(blocked) blocked") }
+            if standIns == 1 {
+                parts.append("1 has no \(column.spokenName) window and counts its longer one")
+            } else if standIns > 1 {
+                parts.append("\(standIns) have no \(column.spokenName) window and count their longer ones")
+            }
+            return parts.map { ", " + $0 }.joined()
         }
 
         func summary(for column: WindowColumn) -> Summary? {
