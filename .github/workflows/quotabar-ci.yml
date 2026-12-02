@@ -262,8 +262,7 @@ jobs:
         if: steps.build.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 9
-        # TEMPORARY PROOF COMMIT: force a failure to show the gate stays green. Reverted before review.
-        run: exit 1
+        run: scripts/run-swift-tests.sh
 
       # `outcome` is each step's result before `continue-on-error` applied.
       # A step that never ran reports `skipped`, so only the first failure
