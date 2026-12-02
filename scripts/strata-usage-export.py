@@ -9,6 +9,7 @@ import plistlib
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -113,6 +114,28 @@ def refresh(root, sql_path):
         atomic_write(root / "strata-usage.json", report)
 
 
+def job_is_loaded(service):
+    result = subprocess.run(
+        ["/bin/launchctl", "print", service], stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, check=False,
+    )
+    return result.returncode == 0
+
+
+def unload_job(service):
+    if not job_is_loaded(service):
+        return
+    result = subprocess.run(["/bin/launchctl", "bootout", service], check=False)
+    if not job_is_loaded(service):
+        return
+    result.check_returncode()
+    for _ in range(20):
+        time.sleep(0.25)
+        if not job_is_loaded(service):
+            return
+    raise RuntimeError("LaunchAgent is still unloading. Run the installer again after it stops.")
+
+
 def install(home, root, source):
     support = root / "strata-export"
     runner = support / source.name
@@ -120,7 +143,7 @@ def install(home, root, source):
     atomic_write(runner, source.read_bytes())
     job = {
         "Label": LABEL,
-        "ProgramArguments": [sys.executable, str(runner)],
+        "ProgramArguments": ["/usr/bin/python3", str(runner)],
         "RunAtLoad": True,
         "StartInterval": 3600,
         "StandardErrorPath": str(support / "last-errors.log"),
@@ -128,12 +151,7 @@ def install(home, root, source):
     path = home / "Library" / "LaunchAgents" / f"{LABEL}.plist"
     domain = f"gui/{os.getuid()}"
     service = f"{domain}/{LABEL}"
-    loaded = subprocess.run(
-        ["/bin/launchctl", "print", service], stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL, check=False,
-    )
-    if loaded.returncode == 0:
-        subprocess.run(["/bin/launchctl", "bootout", service], check=True)
+    unload_job(service)
     atomic_write(path, plistlib.dumps(job))
     subprocess.run(["/bin/launchctl", "bootstrap", domain, str(path)], check=True)
     print(f"Installed {LABEL}. The first hourly export starts now.")

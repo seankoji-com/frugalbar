@@ -78,12 +78,24 @@ class StrataUsageExportTests(unittest.TestCase):
             path = home / "Library" / "LaunchAgents" / f"{exporter.LABEL}.plist"
             job = plistlib.loads(path.read_bytes())
             support = root / "strata-export"
-            self.assertEqual(job["ProgramArguments"][1], str(support / SCRIPT.name))
+            self.assertEqual(job["ProgramArguments"], ["/usr/bin/python3", str(support / SCRIPT.name)])
             self.assertTrue(job["RunAtLoad"])
             self.assertEqual(job["StartInterval"], 3600)
             self.assertEqual((support / exporter.SQL_NAME).read_bytes(),
                              SCRIPT.with_name(exporter.SQL_NAME).read_bytes())
             self.assertEqual(run.call_args.args[0][1], "bootstrap")
+
+    def test_reinstall_waits_until_launchd_has_removed_the_old_service(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            root = home / "Library" / "Application Support" / "FrugalBar"
+            with patch.object(exporter.subprocess, "run", side_effect=[
+                subprocess.CompletedProcess([], status) for status in (0, 0, 0, 1, 0)
+            ]) as run, patch.object(exporter.time, "sleep") as sleep:
+                exporter.install(home, root, SCRIPT)
+            self.assertEqual([call.args[0][1] for call in run.call_args_list],
+                             ["print", "bootout", "print", "print", "bootstrap"])
+            sleep.assert_called_once_with(0.25)
 
 
 if __name__ == "__main__":

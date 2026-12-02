@@ -133,6 +133,8 @@ struct ResetTrackerWatcherTests {
         let reset = LandedReset(postId: "9", vendorId: .claude, landedAt: now.addingTimeInterval(3600),
                                 isBanked: false, scope: nil, note: nil, url: nil, usableUntil: nil)
         #expect(ResetTrackerWatcher.event(for: reset, tracker: claudeTracker, now: now) == nil)
+        let sameSecond = reset.landedAt.addingTimeInterval(0.5)
+        #expect(ResetTrackerWatcher.event(for: reset, tracker: claudeTracker, now: sameSecond) == nil)
         let arrived = ResetTrackerWatcher.event(for: reset, tracker: claudeTracker, now: now.addingTimeInterval(3601))
         #expect(arrived?.occurredAt == reset.landedAt)
     }

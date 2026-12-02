@@ -154,7 +154,9 @@ public struct ResetTrackerWatcher: Sendable {
         timeZone: TimeZone = .current,
         locale: Locale = .current
     ) -> AIEvent? {
-        guard reset.landedAt <= now else { return nil }
+        // The event store persists whole seconds. A reset in the poll's
+        // own second cannot be distinguished from an old clamped date.
+        guard Int64(reset.landedAt.timeIntervalSince1970) < Int64(now.timeIntervalSince1970) else { return nil }
         var detail = reset.note.map { truncated($0) } ?? ""
         if reset.isBanked, let until = reset.usableUntil {
             // With the time, in the user's zone: the vendor's own wording is
