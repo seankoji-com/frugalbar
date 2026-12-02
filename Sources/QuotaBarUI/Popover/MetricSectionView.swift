@@ -78,7 +78,7 @@ struct MetricSectionView: View {
         if hasPace {
             HStack(spacing: 4) {
                 Capsule()
-                    .fill(Color.white.opacity(0.9))
+                    .fill(Theme.onSurface.opacity(0.9))
                     .frame(width: 2, height: 9)
                 Text("even pace")
                     .font(.system(size: 9.5))

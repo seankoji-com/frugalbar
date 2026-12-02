@@ -6,7 +6,7 @@ import QuotaBarCore
 @Suite("DualBarProgressView state colour")
 struct DualBarStateColorTests {
 
-    private let amber = Color(red: 0.96, green: 0.72, blue: 0.15)
+    private let amber = DualBarProgressView.aheadOfPace
 
     /// A published pace carries the reset and the window length it is
     /// measured against; `publishedPace: false` builds the bare field alone.

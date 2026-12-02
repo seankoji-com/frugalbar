@@ -9,7 +9,7 @@ import QuotaBarCore
 /// OpenCode Go once passed its own pale `#ffb4ab` (`Theme.error`, a text
 /// coral) as the blocked tint, so its workspaces rendered pink-hatched beside
 /// Command Code's deep red. The avatar's exhausted treatment (design B) keeps
-/// the logo recognisable in greyscale and carries the state in a red ring and
+/// the logo recognisable in greyscale and carries the state in
 /// a top-left countdown tag, rather than fading the logo under the countdown.
 @Suite("Exhausted treatment")
 @MainActor
@@ -43,7 +43,7 @@ struct ExhaustedTreatmentTests {
         #expect(DetailChartStyle.color(for: low) == Theme.error)
     }
 
-    @Test("The exhausted avatar keeps a greyscale logo and a red ring and tag")
+    @Test("The exhausted avatar keeps a greyscale logo and a red tag, with no ring")
     func avatarDesignB() {
         let exhausted = VendorAvatarView.Overlay.exhausted(reset: "13d")
         let treatment = VendorAvatarView.logoTreatment(for: exhausted)
@@ -51,8 +51,7 @@ struct ExhaustedTreatmentTests {
         #expect(treatment.opacity == 0.55)
         #expect(VendorAvatarView.Overlay.exhaustedTint == Theme.errorBold)
         #expect(VendorAvatarView.Overlay.strikeTint == Theme.errorBold)
-        #expect(VendorAvatarView.ExhaustedStyle.ringWidth == 1.5)
-        #expect(VendorAvatarView.ExhaustedStyle.ringInset == -3)
+        #expect(VendorAvatarView.ExhaustedStyle.badgeBackground == Theme.errorBadge)
         // Top-left, so the tag never reaches into the name column.
         #expect(VendorAvatarView.ExhaustedStyle.badgeOffset.width < 0)
         #expect(VendorAvatarView.ExhaustedStyle.badgeOffset.height < 0)
@@ -83,9 +82,9 @@ struct ExhaustedTreatmentTests {
         #expect(bitmap.colorAt(x: 0, y: 0)?.alphaComponent ?? 1 < 0.5)
     }
 
-    /// The tag must hang off the top-left corner, outside the ring. An
+    /// The tag must hang off the top-left corner, outside the logo. An
     /// alignment-guide placement left it inside the ring.
-    @Test("The countdown tag is drawn outside the ring, off the top-left corner")
+    @Test("The countdown tag is drawn outside the logo, off the top-left corner")
     func badgeHangsOffCorner() throws {
         let inset: CGFloat = 20
         let avatar = VendorAvatarView(vendorId: .claude, status: .healthy, isExhausted: true,

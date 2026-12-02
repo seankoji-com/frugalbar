@@ -68,6 +68,19 @@ struct UsageBar: View {
     static let dimmedOpacity = 0.55
 
     var body: some View {
+        // A spent window draws the spent stripes wherever it appears (owner,
+        // 2 Dec 2026), so a group average or an inspector window that reaches
+        // 100% reads as the same state as a spent pool row, not a solid red
+        // fill that only colour separates from a nearly full one. The stripes
+        // are never dimmed (see `SpentTrack`).
+        if window.isSpent {
+            SpentTrack().frame(height: height).accessibilityHidden(true)
+        } else {
+            meter
+        }
+    }
+
+    private var meter: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 ZStack(alignment: .leading) {
@@ -127,8 +140,15 @@ enum GlanceColors {
         if window.isSpent { return Theme.errorBold }
         guard let remaining = window.remaining else { return Theme.outline }
         if remaining < 0.10 { return Theme.error }
-        if window.isAheadOfPace || remaining < 0.30 { return Theme.tertiary }
+        if isCaution(window) { return Theme.tertiary }
         return Theme.healthy
+    }
+
+    /// Any fill but healthy green: spent, low, ahead of pace, or no figure.
+    /// The grid's health rail reads this, so a row's rail and its bars agree.
+    static func isCaution(_ window: GlancePresentation.Window) -> Bool {
+        guard !window.isSpent, let remaining = window.remaining else { return true }
+        return window.isAheadOfPace || remaining < 0.30
     }
 
     static func text(for window: GlancePresentation.Window) -> Color {
@@ -532,7 +552,7 @@ private struct WalletRowView: View {
             if let symbol = row.symbol {
                 Image(systemName: symbol)
                     .font(.system(size: 10))
-                    .foregroundStyle(Color(red: 0.96, green: 0.78, blue: 0.29))
+                    .foregroundStyle(Theme.adaptive(light: 0x8a6100, dark: 0xf5c74a))
             }
             // The tag says its word when the title fits beside it, and shrinks
             // to its glyph when it does not, so an account name is never cut

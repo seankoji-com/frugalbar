@@ -36,12 +36,32 @@ struct GlanceAccessibilityInvariantTests {
         }
     }
 
-    private func resolve(_ color: Color, appearance name: NSAppearance.Name = .darkAqua) -> SRGB {
+    /// The appearance a token resolves under when a pair does not name one.
+    /// The token tests run once per appearance (owner, 2 Dec 2026: the app
+    /// follows the system), so every pair must hold in light and in dark.
+    @TaskLocal static var appearance: NSAppearance.Name = .darkAqua
+
+    nonisolated static let appearances: [String] = ["dark", "light"]
+
+    private static func named(_ mode: String) -> NSAppearance.Name {
+        mode == "light" ? .aqua : .darkAqua
+    }
+
+    private func resolve(_ color: Color, appearance name: NSAppearance.Name? = nil) -> SRGB {
         resolveNSColor(NSColor(color), appearance: name)
     }
 
-    private func resolveNSColor(_ nsColor: NSColor, appearance name: NSAppearance.Name = .darkAqua) -> SRGB {
-        let appearance = NSAppearance(named: name) ?? NSApp.effectiveAppearance
+    /// The pace tick is a light line in a dark knockout in dark mode and the
+    /// reverse in light. Over a fill, whichever edge stands off it carries the
+    /// tick's shape.
+    private func tickEdge(on fill: SRGB) -> SRGB {
+        let knockout = resolve(Theme.surface), core = resolve(Theme.onSurface)
+        return contrastRatio(foreground: knockout, background: fill)
+            >= contrastRatio(foreground: core, background: fill) ? knockout : core
+    }
+
+    private func resolveNSColor(_ nsColor: NSColor, appearance name: NSAppearance.Name? = nil) -> SRGB {
+        let appearance = NSAppearance(named: name ?? Self.appearance) ?? NSApp.effectiveAppearance
         var result = SRGB(r: 0, g: 0, b: 0, a: 1)
         appearance.performAsCurrentDrawingAppearance {
             if let srgb = nsColor.usingColorSpace(.sRGB) {
@@ -74,8 +94,12 @@ struct GlanceAccessibilityInvariantTests {
 
     // MARK: - WCAG AA Small Text (>= 4.5:1)
 
-    @Test("All small-text foreground/background token pairs meet WCAG AA (>= 4.5:1)")
-    func smallTextContrastMeetsWCAGAA() {
+    @Test("All small-text foreground/background token pairs meet WCAG AA (>= 4.5:1)", arguments: appearances)
+    func smallTextContrastMeetsWCAGAA(mode: String) {
+        Self.$appearance.withValue(Self.named(mode)) { smallTextContrast(mode: mode) }
+    }
+
+    private func smallTextContrast(mode: String) {
         let surface = resolve(Theme.surface)
         let card = resolve(Theme.card)
         let containerLow = resolve(Theme.surfaceContainerLow)
@@ -101,6 +125,11 @@ struct GlanceAccessibilityInvariantTests {
             ("onSurfaceVariant(0.8) on card", resolve(Theme.onSurfaceVariant.opacity(0.8)), card),
             ("onSurfaceVariant(0.8) on surfaceContainerHigh", resolve(Theme.onSurfaceVariant.opacity(0.8)), containerHigh),
 
+            // An open group's card (surfaceContainerHigh) carries the pool rows'
+            // captions: reset countdowns, stale notes, spent words.
+            ("outline on open group card", resolve(Theme.outline), containerHigh),
+            ("tertiary on open group card", resolve(Theme.tertiary), containerHigh),
+            ("error on open group card", resolve(Theme.error), containerHigh),
             ("outline on surface", resolve(Theme.outline), surface),
             ("outline on card", resolve(Theme.outline), card),
             ("outline on expandedRowBg", resolve(Theme.outline), expandedRowBg),
@@ -124,10 +153,10 @@ struct GlanceAccessibilityInvariantTests {
             ("stale reset caption (outline) on expandedRow", resolve(Theme.outline), resolve(Theme.surfaceContainerHighest.opacity(0.22)).over(card)),
 
             // Menu bar caveat & critical text on dark and light menu bars
-            ("MenuBar caveat on dark menu bar", resolveNSColor(MenuBarGlance.color(for: .caveat), appearance: .darkAqua), card),
+            ("MenuBar caveat on dark menu bar", resolveNSColor(MenuBarGlance.color(for: .caveat), appearance: .darkAqua), resolve(Theme.card, appearance: .darkAqua)),
             ("MenuBar caveat on light menu bar (#f0f0f0)", resolveNSColor(MenuBarGlance.color(for: .caveat), appearance: .aqua), hex(0xf0f0f0)),
             ("MenuBar caveat on white menu bar", resolveNSColor(MenuBarGlance.color(for: .caveat), appearance: .aqua), hex(0xffffff)),
-            ("MenuBar critical on dark menu bar", resolveNSColor(MenuBarGlance.color(for: .critical), appearance: .darkAqua), card),
+            ("MenuBar critical on dark menu bar", resolveNSColor(MenuBarGlance.color(for: .critical), appearance: .darkAqua), resolve(Theme.card, appearance: .darkAqua)),
             ("MenuBar critical on light menu bar (#f0f0f0)", resolveNSColor(MenuBarGlance.color(for: .critical), appearance: .aqua), hex(0xf0f0f0)),
             ("MenuBar critical on white menu bar", resolveNSColor(MenuBarGlance.color(for: .critical), appearance: .aqua), hex(0xffffff)),
 
@@ -141,14 +170,18 @@ struct GlanceAccessibilityInvariantTests {
 
         for (label, fg, bg) in pairs {
             let ratio = contrastRatio(foreground: fg, background: bg)
-            #expect(ratio >= 4.5, "\(label) measured \(String(format: "%.2f", ratio)):1 (required >= 4.5:1)")
+            #expect(ratio >= 4.5, "\(mode): \(label) measured \(String(format: "%.2f", ratio)):1 (required >= 4.5:1)")
         }
     }
 
     // MARK: - WCAG AA Non-Text UI Components (>= 3.0:1)
 
-    @Test("All non-text UI component token pairs meet WCAG AA (>= 3.0:1)")
-    func uiComponentContrastMeetsWCAGAA() {
+    @Test("All non-text UI component token pairs meet WCAG AA (>= 3.0:1)", arguments: appearances)
+    func uiComponentContrastMeetsWCAGAA(mode: String) {
+        Self.$appearance.withValue(Self.named(mode)) { uiComponentContrast(mode: mode) }
+    }
+
+    private func uiComponentContrast(mode: String) {
         let surface = resolve(Theme.surface)
         let card = resolve(Theme.card)
         let track = resolve(Theme.surfaceContainerHighest)
@@ -168,10 +201,10 @@ struct GlanceAccessibilityInvariantTests {
             ("primary fill on card", resolve(Theme.primary), card),
             ("primary fill on track", resolve(Theme.primary), track),
             ("pace marker (onSurface) on track", resolve(Theme.onSurface), track),
-            // Over a fill the tick's knockout (Theme.surface) is its edge.
-            ("pace marker knockout on healthy fill", resolve(Theme.surface), resolve(Theme.healthy)),
-            ("pace marker knockout on tertiary fill", resolve(Theme.surface), resolve(Theme.tertiary)),
-            ("pace marker knockout on error fill", resolve(Theme.surface), resolve(Theme.error)),
+            // Over a fill the tick's knockout or its core is its edge.
+            ("pace marker on healthy fill", tickEdge(on: resolve(Theme.healthy)), resolve(Theme.healthy)),
+            ("pace marker on tertiary fill", tickEdge(on: resolve(Theme.tertiary)), resolve(Theme.tertiary)),
+            ("pace marker on error fill", tickEdge(on: resolve(Theme.error)), resolve(Theme.error)),
             // A spent track's stripes against their own wash, and against the
             // row (hovered included), which carries the bar's shape.
             ("spent stripes on spent wash (card)", resolve(Theme.errorBold),
@@ -185,17 +218,21 @@ struct GlanceAccessibilityInvariantTests {
              resolve(Theme.rowHover).over(card)),
             // A stale bar dims its track and fill but not its tick
             // (`UsageBar.dimmed`): the knockout against a dimmed fill.
-            ("pace marker knockout on dimmed tertiary fill",
-             resolve(Theme.surface), resolve(Theme.tertiary.opacity(UsageBar.dimmedOpacity)).over(card)),
-            ("pace marker knockout on stale healthy fill",
-             resolve(Theme.surface), resolve(Theme.healthy.opacity(0.55)).over(card)),
+            ("pace marker on dimmed tertiary fill",
+             tickEdge(on: resolve(Theme.tertiary.opacity(UsageBar.dimmedOpacity)).over(card)),
+             resolve(Theme.tertiary.opacity(UsageBar.dimmedOpacity)).over(card)),
+            ("pace marker on stale healthy fill",
+             tickEdge(on: resolve(Theme.healthy.opacity(0.55)).over(card)),
+             resolve(Theme.healthy.opacity(0.55)).over(card)),
             ("chart mode selected pill (primary) on well", resolve(Theme.primary), resolve(Theme.surfaceContainerLowest)),
-            ("MenuBar critical on dark menu bar", resolveNSColor(MenuBarGlance.color(for: .critical)), card),
+            ("MenuBar critical on menu bar", resolveNSColor(MenuBarGlance.color(for: .critical)), card),
+            // An open group's card edge against the card around it.
+            ("open group card edge on card", resolve(ProviderGridView.cardEdge).over(card), card),
         ]
 
         for (label, fg, bg) in pairs {
             let ratio = contrastRatio(foreground: fg, background: bg)
-            #expect(ratio >= 3.0, "\(label) measured \(String(format: "%.2f", ratio)):1 (required >= 3.0:1)")
+            #expect(ratio >= 3.0, "\(mode): \(label) measured \(String(format: "%.2f", ratio)):1 (required >= 3.0:1)")
         }
     }
 

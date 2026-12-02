@@ -1081,7 +1081,7 @@ public struct SettingsView: View {
             entry(.critical, title: "Critically low",
                   "Past the provider's own critical level. Some providers also go critical when the vendor blocks a window; its bar says which."),
             entry(.healthy, isExhausted: true, title: "Exhausted",
-                  "A window is used up, or the vendor blocked every window without a figure. The logo turns grey inside a red ring, with its reset countdown in a red tag at the top-left corner; this sign replaces the countdown when no reset date was published."),
+                  "A window is used up, or the vendor blocked every window without a figure. The logo turns grey, with its reset countdown in a red tag at the top-left corner; this sign replaces the countdown when no reset date was published."),
             entry(.unavailable(.notConfigured), title: "Could not be read",
                   "No figure is shown; the row names the reason instead."),
         ]

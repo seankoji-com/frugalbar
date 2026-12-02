@@ -415,7 +415,7 @@ public struct MetricDetailModalView: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(copied ? Theme.secondary : Theme.onSurfaceVariant)
                     .padding(7)
-                    .background(Color.white.opacity(0.06))
+                    .background(Theme.onSurface.opacity(0.06))
                     .clipShape(Circle())
             }
             .buttonStyle(.plain)
@@ -427,7 +427,7 @@ public struct MetricDetailModalView: View {
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(Theme.onSurfaceVariant)
                     .padding(7)
-                    .background(Color.white.opacity(0.10))
+                    .background(Theme.onSurface.opacity(0.10))
                     .clipShape(Circle())
             }
             .buttonStyle(.plain)

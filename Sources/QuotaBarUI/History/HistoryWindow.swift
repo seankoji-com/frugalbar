@@ -75,8 +75,7 @@ public enum HistoryWindow {
         created.titlebarAppearsTransparent = true
         created.titleVisibility = .visible
         created.isMovableByWindowBackground = true
-        created.appearance = NSAppearance(named: .darkAqua)
-        created.backgroundColor = NSColor(red: 0x0a / 255.0, green: 0x0a / 255.0, blue: 0x0b / 255.0, alpha: 1.0)
+        created.backgroundColor = Theme.surfaceNSColor
         created.isReleasedWhenClosed = false
         // Filters have their own row, so compact windows keep every control.
         created.minSize = NSSize(width: 640, height: 480)

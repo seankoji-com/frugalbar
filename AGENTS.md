@@ -561,10 +561,36 @@ only go in alongside a signed, entitled `.app`.
 
 ## UI constraints
 
+**FrugalBar follows the system appearance (owner, 2 Dec 2026).** No window,
+popover or view forces dark any more. Every `Theme` colour is a dynamic
+`NSColor` with a light and a dark value (`Theme.adaptive`), and AppKit windows
+paint `Theme.surfaceNSColor`. Never write `Color.white` or a literal RGB in a
+view: a tint or hover is `Theme.onSurface.opacity(_)`, and a new colour gets a
+light value as well as a dark one. Contrast figures quoted below are the dark
+values unless they say otherwise. `GlanceAccessibilityInvariantTests` measures
+every token pair under both appearances, so a light value that misses 4.5:1
+(text) or 3:1 (fills, tracks, edges) fails CI. The light amber (#a85800) is
+darker than its dark twin because a brighter one falls under 3:1 on the light
+track. The pace tick is a light core in a dark knockout in dark mode and the
+reverse in light, so over a fill whichever edge contrasts more carries it.
+`ActivityEvidenceRenderer` still renders dark on purpose: its images are
+evidence that has to match between runs.
+
 **The glance.** The popover answers "which pool do I use now, and when do the
 spent ones come back?" (owner, 23 Nov 2026). The 420pt popover shows
 Subscriptions (the provider grid, titled so on 24 Nov 2026), Wallet and a
-footer. Subscriptions expands one group at a time. Claude combines
+footer. Subscriptions expands one group at a time, drawn as one bordered card
+on a lighter surface holding the group's row and its accounts (owner, 2 Dec
+2026: the earlier tint was a grey too close to the popover's to read as a
+group). The card is neutral, not the vendor's colour, because the rails carry
+health and Claude's orange or OpenAI's green beside them would read as a
+verdict. Every row's left rail is its health (`ProviderGridPresentation.Health`,
+owner, 2 Dec 2026): green usable, amber usable with a plan window drawn amber
+or coral (`GlanceColors.isCaution`) or on its bonus, red spent or blocked, and
+a faint neutral rail for a stale, awaiting or unreadable pool, since failure is
+not a verdict. A group's rail is its best pool's, because it answers "can I
+start a job here"; red only when no pool is usable. The rail repeats what the
+bars and spoken label already say, so it is hidden from VoiceOver. Claude combines
 Claude Code with Antigravity Claude/GPT. Gemini holds Gemini and Argon, and
 each Antigravity row names its model and the route that read it ("AGY" for
 this Mac's Google sign-in, "CLI Proxy"), from the reading's `cliSource` before
@@ -665,7 +691,16 @@ comfortable because the pools that could serve them are dead; a spent 5H
 window leaves the week and month alone, since it resets within the hour
 (`Pool.headroom(for:)`). The count still includes those pools, at zero, and
 the spoken label says how many of them are spent. A blocked window's own
-figure is still not averaged at all. Nothing on the card explains the dots or the ticks any
+figure is still not averaged at all. A pool with no window in a column brings
+its nearest longer window's figure to that column's average (owner, 2 Dec
+2026): a Claude account with no 5H window can take a five-hour job up to what
+its week has left. Leaving it out averaged the 5H column over only the spent
+pools and drew a group with a usable account as 100% used beside a green dot.
+Only the average reads the stand-in; the pool's own row still draws nothing in
+a column it does not publish, and a column no pool publishes stays blank. A
+spent window draws `SpentTrack` stripes wherever `UsageBar` or
+`DualBarProgressView` draws it — a group average, an inspector window — never a
+solid red fill (owner, 2 Dec 2026). Nothing on the card explains the dots or the ticks any
 more (owner, 26 Nov 2026): the row's spoken label says what each mark means, and
 the drawn legend made the card taller for a sentence nobody reads twice. The
 group's status counts ("2 usable · 3 blocked · 2 spent") are spoken, not drawn
@@ -759,19 +794,21 @@ blocked and spent stay distinguishable without colour. Without a percentage the
 cell already says "Blocked" in words and draws a dashed placeholder.
 
 **An exhausted or blocked row draws one red: `Theme.errorBold`.** Its bars, the
-figures under them, the reset countdown and fallback text, and the avatar's
-ring and tag all use it. `DualBarProgressView.stateColor` ignores a vendor's
+figures under them, the reset countdown and fallback text, the row's rail and
+the avatar's tag all use it. `DualBarProgressView.stateColor` ignores a vendor's
 `blockedColor`: OpenCode Go once passed `#ffb4ab` (`Theme.error`, the pale text
 coral), and its workspaces drew pink hatching beside Command Code's deep red.
 `Theme.error` stays for text that is critically low but not spent. An exhausted
-avatar in the popover is the logo in greyscale at 55% opacity inside a 1.5pt
-red ring, with the countdown (or `nosign` when no reset was published) in a red
-capsule on the top-left corner, so the logo stays recognisable. The ring and
-tag draw outside the 28pt frame and do not move it. The inspector and widget
+avatar in the popover is the logo in greyscale at 55% opacity, with the
+countdown (or `nosign` when no reset was published) in a red capsule on the
+top-left corner, so the logo stays recognisable. It has no ring (owner, 2 Dec
+2026): the rail, the striped bars and the tag already say spent, and a ring on
+every spent row made the list a wall of red outlines. The tag draws outside the
+28pt frame and does not move it. The inspector and widget
 keep the struck-through mark. In Subscriptions, spent *text* (the caption under
 a striped bar and the "Blocked" fallback) is `Theme.error`: errorBold as 10–11pt
 text measures 4.08:1 on the row and 3.58:1 hovered, under AA. errorBold stays
-the fill, stripes, ring and tag.
+the fill, stripes, rail and tag.
 
 **Each glance verdict has one definition; surfaces word it, never re-derive it.**
 A run-out forecast is `RunOutVerdict` (total over reset × rate × projected
