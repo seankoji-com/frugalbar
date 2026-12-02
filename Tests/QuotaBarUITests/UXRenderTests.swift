@@ -278,6 +278,49 @@ struct UXRenderTests {
         func fetchSnapshot() async throws -> QuotaSnapshot { snapshot }
     }
 
+    /// The owner's 2 Dec 2026 screenshot: one usable Claude account beside
+    /// three spent ones, Claude expanded. The 5H average takes Primary's week,
+    /// the open group is one card, every row's rail carries its health, and no
+    /// spent avatar wears a ring.
+    @Test func renderClaudeGroupHealth() async throws {
+        let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]!)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let now = GlanceFixtures.now
+        typealias F = GlanceFixtures
+        var primary = F.claude(F.primary, [F.bar("WK", 0.52, resetsInHours: 96, windowHours: 168)])
+        primary.claudeFiveHourInactive = true
+        primary.scopedBars = [F.bar("Fable", 0.09, resetsInHours: 96, windowHours: 168)]
+        let rows = [
+            primary,
+            F.claude(F.secondary, [F.bar("5H", 0, resetsInHours: nil, windowHours: 5),
+                                   F.bar("WK", 1, resetsInHours: 48, windowHours: 168)]),
+            F.agy(.antigravityClaude, F.burner, [F.bar("WK", 1, resetsInHours: 23, windowHours: 168)]),
+            F.agy(.antigravityClaude, F.account2, [F.bar("WK", 1, resetsInHours: 30, windowHours: 168)]),
+            F.snapshot("openai", .openai, "Codex", [F.bar("WK", 1, resetsInHours: 96, windowHours: 168)]),
+            F.snapshot("commandcode", .commandcode, "Command Code", [
+                F.bar("5H", 0.85, resetsInHours: 2, windowHours: 5),
+                F.bar("WK", 0.4, resetsInHours: 100, windowHours: 168)]),
+        ]
+        try await save(livePopover(rows, expanded: .claude, now: now)
+            .padding(Theme.edgeMargin).frame(width: PopoverRootView.popoverWidth).background(Theme.surface),
+            name: "claude-group-health", directory: directory)
+        try await save(livePopover(rows, now: now)
+            .padding(Theme.edgeMargin).frame(width: PopoverRootView.popoverWidth).background(Theme.surface),
+            name: "claude-group-health-collapsed", directory: directory)
+        // The app follows the system appearance (owner, 2 Dec 2026).
+        try await save(livePopover(rows, expanded: .claude, now: now)
+            .padding(Theme.edgeMargin).frame(width: PopoverRootView.popoverWidth).background(Theme.surface),
+            name: "claude-group-health-light", directory: directory, light: true)
+        // Every account spent: the group's countdown tag beside its rail
+        // inside the open card (review of 2 Dec 2026).
+        let allSpent = Array(rows.dropFirst())
+        for light in [false, true] {
+            try await save(livePopover(allSpent, expanded: .claude, now: now)
+                .padding(Theme.edgeMargin).frame(width: PopoverRootView.popoverWidth).background(Theme.surface),
+                name: "claude-group-all-spent\(light ? "-light" : "")", directory: directory, light: light)
+        }
+    }
+
     @Test func renderAntigravityPools() async throws {
         let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]!)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1357,9 +1400,9 @@ struct UXRenderTests {
         window.close()
     }
 
-    private func save<V: View>(_ view: V, name: String, directory: URL) async throws {
-        let host = NSHostingView(rootView: view.environment(\.colorScheme, .dark))
-        host.appearance = NSAppearance(named: .darkAqua)
+    private func save<V: View>(_ view: V, name: String, directory: URL, light: Bool = false) async throws {
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, light ? .light : .dark))
+        host.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
         host.frame.size = host.fittingSize
         let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

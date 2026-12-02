@@ -68,6 +68,44 @@ struct UsageBar: View {
     static let dimmedOpacity = 0.55
 
     var body: some View {
+        // A spent window draws the spent stripes wherever it appears (owner,
+        // 2 Dec 2026), so a group average or an inspector window that reaches
+        // 100% reads as the same state as a spent pool row, not a solid red
+        // fill that only colour separates from a nearly full one. The stripes
+        // are never dimmed (see `SpentTrack`).
+        if let share = Self.stripedShare(window), share < 1 {
+            // A window the vendor blocked at a measured share: the stripes
+            // cover what was used, so the bar and its "40% used" caption agree.
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Theme.surfaceContainerHighest)
+                    // Nothing used draws nothing: a sliver at 0% would claim
+                    // a share the vendor did not report.
+                    if share > 0 {
+                        SpentTrack().frame(width: max(height, proxy.size.width * share))
+                    }
+                    Capsule().strokeBorder(GlanceColors.trackEdge, lineWidth: 0.75)
+                }
+            }
+            .frame(height: height)
+            .accessibilityHidden(true)
+        } else if Self.stripedShare(window) != nil {
+            SpentTrack().frame(height: height).accessibilityHidden(true)
+        } else {
+            meter
+        }
+    }
+
+    /// How much of the track a spent window stripes: all of it when it is
+    /// exhausted or blocked with no figure, the measured share when the
+    /// vendor blocked it part-way. Nil when the window is not spent.
+    nonisolated static func stripedShare(_ window: GlancePresentation.Window) -> Double? {
+        guard window.isSpent else { return nil }
+        guard let used = window.used, !WindowGridPresentation.isExhausted(window.bar) else { return 1 }
+        return min(max(used, 0), 1)
+    }
+
+    private var meter: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 ZStack(alignment: .leading) {
@@ -105,12 +143,17 @@ struct UsageBar: View {
 /// wash. The stripes are the state's pattern, so they must stand off their own
 /// base: on a 60% wash they measured 1.8:1; on this 22% wash they clear 3:1,
 /// and the stripes against the row clear it too, so the bar keeps its shape.
+/// The wash sits on an opaque `Theme.surface` base: over the lighter grounds of
+/// an open group's card and its header a see-through wash lifted the base and
+/// the stripes fell to 2.6:1 (review of 2 Dec 2026). With the base, the
+/// pattern's contrast no longer depends on what is behind the bar.
 struct SpentTrack: View {
     static let baseOpacity = 0.22
 
     var body: some View {
         Capsule()
-            .fill(Theme.errorBold.opacity(Self.baseOpacity))
+            .fill(Theme.surface)
+            .overlay(Capsule().fill(Theme.errorBold.opacity(Self.baseOpacity)))
             .overlay(ExhaustionStripes().fill(Theme.errorBold).clipShape(Capsule()))
     }
 }
@@ -127,8 +170,15 @@ enum GlanceColors {
         if window.isSpent { return Theme.errorBold }
         guard let remaining = window.remaining else { return Theme.outline }
         if remaining < 0.10 { return Theme.error }
-        if window.isAheadOfPace || remaining < 0.30 { return Theme.tertiary }
+        if isCaution(window) { return Theme.cautionFill }
         return Theme.healthy
+    }
+
+    /// Any fill but healthy green: spent, low, ahead of pace, or no figure.
+    /// The grid's health rail reads this, so a row's rail and its bars agree.
+    static func isCaution(_ window: GlancePresentation.Window) -> Bool {
+        guard !window.isSpent, let remaining = window.remaining else { return true }
+        return window.isAheadOfPace || remaining < 0.30
     }
 
     static func text(for window: GlancePresentation.Window) -> Color {
@@ -532,7 +582,7 @@ private struct WalletRowView: View {
             if let symbol = row.symbol {
                 Image(systemName: symbol)
                     .font(.system(size: 10))
-                    .foregroundStyle(Color(red: 0.96, green: 0.78, blue: 0.29))
+                    .foregroundStyle(Theme.adaptive(light: 0x8a6100, dark: 0xf5c74a))
             }
             // The tag says its word when the title fits beside it, and shrinks
             // to its glyph when it does not, so an account name is never cut

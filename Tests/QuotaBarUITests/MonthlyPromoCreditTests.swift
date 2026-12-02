@@ -99,7 +99,7 @@ struct MonthlyPromoCreditTests {
             presentedPaceMarker: nearlySpent.paceMarker) == Theme.errorBold)
         let ahead = MonthlyPromoCreditPresentation(entry: entry(balance: 10, end: end), now: now, isStale: false)
         #expect(DualBarProgressView.stateColor(for: ahead.barMetrics,
-            presentedPaceMarker: ahead.paceMarker) == Color(red: 0.96, green: 0.72, blue: 0.15))
+            presentedPaceMarker: ahead.paceMarker) == DualBarProgressView.aheadOfPace)
     }
 
     @Test("the promo uses the shared calendar month across Sydney daylight saving")

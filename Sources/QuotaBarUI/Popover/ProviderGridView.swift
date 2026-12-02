@@ -43,31 +43,90 @@ struct ProviderGridView: View {
                 .font(.system(size: 10, weight: .semibold))
                 .padding(.vertical, 5)
                 .accessibilityHidden(true)
-                ForEach(presentation.groups) { group in
-                    Divider().overlay(Theme.outlineVariant.opacity(0.28))
-                    groupButton(group)
+                ForEach(Array(presentation.groups.enumerated()), id: \.element.id) { index, group in
                     if expanded == group.id {
-                        VStack(spacing: 0) {
-                            ForEach(group.pools) { pool in
-                                Divider().overlay(Theme.outlineVariant.opacity(0.22))
-                                poolButton(pool, accentHex: group.id.accentColorHex)
-                            }
+                        expandedCard(group)
+                    } else {
+                        // The card carries its own edge, so no hairline is
+                        // drawn against it on either side.
+                        if index == 0 || presentation.groups[index - 1].id != expanded {
+                            Divider().overlay(Theme.outlineVariant.opacity(0.28))
                         }
-                        .background(Theme.surfaceContainerHighest.opacity(0.22))
+                        groupButton(group)
                     }
                 }
             }
         }
     }
 
-    private func groupButton(_ group: ProviderGridPresentation.Group) -> some View {
+    /// The open group and its accounts in one bordered card on a lighter
+    /// surface (owner, 2 Dec 2026, design B): the earlier tint was a grey a
+    /// few levels off the popover's and did not read as a group. The card is
+    /// neutral rather than the vendor's colour because the rails inside it
+    /// now carry health, and Claude's orange or OpenAI's green beside an
+    /// amber or green rail would read as a verdict. Rows inside keep their
+    /// columns where the rows outside put them (`cardInset`).
+    private func expandedCard(_ group: ProviderGridPresentation.Group) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return VStack(spacing: 0) {
+            groupButton(group, inset: Self.cardInset)
+            Rectangle().fill(Self.cardEdge).frame(height: 1)
+            ForEach(Array(group.pools.enumerated()), id: \.element.id) { index, pool in
+                if index > 0 {
+                    Rectangle().fill(Theme.onSurface.opacity(0.08)).frame(height: 0.5)
+                        .padding(.leading, 8)
+                }
+                poolButton(pool, inset: Self.cardInset)
+            }
+        }
+        .background(Theme.surfaceContainerHigh)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Self.cardEdge, lineWidth: 1))
+        .padding(.horizontal, Self.cardInset)
+        .padding(.vertical, 5)
+    }
+
+    static let cardInset: CGFloat = 6
+    /// The open group header's tint, resting and hovered. Hovered stays at 7%:
+    /// at 8.5% a spent bar's stripes fell to 2.94:1 against it in dark mode.
+    static let openHeaderTint = 0.05
+    static let openHeaderHoverTint = 0.07
+    /// 3:1 against the card in both appearances, so the group reads as one.
+    static let cardEdge = Theme.outline.opacity(0.75)
+    static let railWidth: CGFloat = 2.5
+
+    /// The left rail's colour for a row's health (owner, 2 Dec 2026). The
+    /// verdict is also in the row's bars, captions and spoken label, so the
+    /// rail is decoration and is hidden from VoiceOver.
+    static func railColor(_ health: ProviderGridPresentation.Health) -> Color {
+        switch health {
+        case .healthy: Theme.healthy
+        case .caution: Theme.cautionFill
+        case .spent: Theme.errorBold
+        // No verdict: present, but fainter than any verdict colour.
+        case .unknown: Theme.outline.opacity(0.6)
+        }
+    }
+
+    /// Full strength: at 80% the spent red fell under 3:1 on an open card.
+    /// Inside the card the rail stands clear of its 10pt corners.
+    private func rail(_ health: ProviderGridPresentation.Health, inCard: Bool) -> some View {
+        Capsule()
+            .fill(Self.railColor(health))
+            .frame(width: Self.railWidth)
+            .padding(.vertical, inCard ? 8 : 5)
+            .padding(.leading, inCard ? 2.5 : 1.5)
+            .accessibilityHidden(true)
+    }
+
+    private func groupButton(_ group: ProviderGridPresentation.Group, inset: CGFloat = 0) -> some View {
         let staleCount = group.pools.filter(\.isStale).count
         let isExpanded = expanded == group.id
         let isHovered = hoveredGroup == group.id
         return Button {
             expanded = isExpanded ? nil : group.id
         } label: {
-            line {
+            line(inset: inset) {
                 // The counts ("2 usable · 3 blocked · 2 spent") are spoken, not
                 // drawn (owner, 26 Nov 2026): the coverage dots under each
                 // bar already say which pools answered, and a second status
@@ -78,6 +137,9 @@ struct ProviderGridView: View {
                     spent: group.allSpent, reset: presentation.countdown(group.nextReturn), size: 23,
                     staleBadgeCount: staleCount
                 )
+                // Inside the open card the header steps in as its accounts do,
+                // so its avatar and countdown tag clear the rail and the edge.
+                .padding(.leading, inset > 0 ? 4 : 0)
                 .accessibilityHidden(true)
             } figures: {
                 if group.pools.count == 1, let pool = group.pools.first,
@@ -105,7 +167,7 @@ struct ProviderGridView: View {
                         // label still names it. The bar keeps the whole grid.
                         summaryCell(only.1, column: only.0,
                                     coverage: group.coverage(for: only.0),
-                                    spent: group.spentCount(for: only.0),
+                                    detail: group.averageDetail(for: only.0),
                                     availability: group.inactiveWindowAvailability(for: only.0),
                                     stale: group.pools.count == 1 && group.pools[0].isStale,
                                     dimmed: group.pools.count == 1 && !group.pools[0].isCurrent)
@@ -113,7 +175,7 @@ struct ProviderGridView: View {
                         columns { column in
                             if let summary = group.summary(for: column) {
                                 summaryCell(summary, column: column, coverage: group.coverage(for: column),
-                                            spent: group.spentCount(for: column),
+                                            detail: group.averageDetail(for: column),
                                             availability: group.inactiveWindowAvailability(for: column),
                                             stale: group.pools.count == 1 && group.pools[0].isStale,
                                             dimmed: group.pools.count == 1 && !group.pools[0].isCurrent)
@@ -128,9 +190,12 @@ struct ProviderGridView: View {
                     .accessibilityHidden(true)
             }
             .frame(minHeight: 48)
+            // Behind the content, so a spent avatar's countdown tag sits on
+            // top of the rail instead of being cut by it.
+            .background(alignment: .leading) { rail(group.health, inCard: inset > 0) }
             .background(
                 isExpanded
-                    ? Theme.surfaceContainerHighest.opacity(0.24)
+                    ? Theme.onSurface.opacity(isHovered ? Self.openHeaderHoverTint : Self.openHeaderTint)
                     : (isHovered ? Theme.rowHover : Color.clear)
             )
             .contentShape(Rectangle())
@@ -141,12 +206,12 @@ struct ProviderGridView: View {
         .accessibilityHint(isExpanded ? "Collapse accounts" : "Expand accounts")
     }
 
-    private func poolButton(_ pool: ProviderGridPresentation.Pool, accentHex: String) -> some View {
+    private func poolButton(_ pool: ProviderGridPresentation.Pool, inset: CGFloat = 0) -> some View {
         let isHovered = hoveredPool == pool.id
-        let railColor = Color(hexString: accentHex) ?? Theme.primary
+        let captionInset = 14 - inset
         return Button { onSelect(pool.snapshot) } label: {
             VStack(alignment: .leading, spacing: 5) {
-                line {
+                line(inset: inset) {
                     identity(
                         pool.name, subtitle: pool.source, vendor: pool.snapshot.vendorId,
                         status: pool.snapshot.status, spent: pool.state == .spent,
@@ -187,7 +252,7 @@ struct ProviderGridView: View {
                         .foregroundStyle(Theme.tertiary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, captionInset)
                         .padding(.leading, 4)
                 }
                 if pool.state == .unreadable, let reason = pool.snapshot.status.unavailableReason {
@@ -201,7 +266,7 @@ struct ProviderGridView: View {
                             .foregroundStyle(Theme.outline)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, captionInset)
                             .padding(.leading, 4)
                     }
                 }
@@ -209,7 +274,7 @@ struct ProviderGridView: View {
                     Text(detail)
                         .font(.system(size: 10))
                         .foregroundStyle(Theme.outline)
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, captionInset)
                         .padding(.leading, 4)
                 }
                 ForEach(Array(pool.extraBars.enumerated()), id: \.offset) { _, bar in
@@ -219,13 +284,13 @@ struct ProviderGridView: View {
                             Text("\(bar.label) · \(caption)")
                                 .font(.system(size: 10))
                                 .foregroundStyle(Theme.outline)
-                                .padding(.horizontal, 14)
+                                .padding(.horizontal, captionInset)
                                 .padding(.leading, 4)
                         }
                     } else {
                         // The shared `line`, so this bar keeps the trailing
                         // slot every row reserves and ends where theirs do.
-                        line {
+                        line(inset: inset) {
                             // A model's reset tickets sit beside that model's
                             // line, in the account they reset (owner, 24 Nov 2026).
                             HStack(spacing: 4) {
@@ -246,13 +311,8 @@ struct ProviderGridView: View {
             }
             .padding(.vertical, 6)
             .frame(minHeight: 40)
+            .background(alignment: .leading) { rail(pool.health, inCard: inset > 0) }
             .background(isHovered ? Theme.rowHover : Color.clear)
-            .overlay(alignment: .leading) {
-                Rectangle()
-                    .fill(railColor.opacity(isHovered ? 0.85 : 0.45))
-                    .frame(width: 2)
-                    .padding(.vertical, 4)
-            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -315,10 +375,14 @@ struct ProviderGridView: View {
                         HStack(spacing: 2) {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .font(.system(size: 7.5, weight: .bold))
+                                .foregroundStyle(Theme.tertiary)
+                            // Text colour, not amber: amber on its own wash
+                            // measured 3.8:1 in light mode (review of 2 Dec
+                            // 2026). The glyph and wash carry the warning.
                             Text("\(staleBadgeCount)")
                                 .font(.system(size: 9, weight: .bold).monospacedDigit())
+                                .foregroundStyle(Theme.onSurface)
                         }
-                        .foregroundStyle(Theme.tertiary)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
                         .background(Capsule().fill(Theme.tertiary.opacity(0.16)))
@@ -336,7 +400,10 @@ struct ProviderGridView: View {
         }
     }
 
+    /// `inset` is how far an open group's card already sits in from the edge,
+    /// so the rows inside it keep their columns under the header's.
     private func line<Name: View, Figures: View, Trailing: View>(
+        inset: CGFloat = 0,
         @ViewBuilder name: () -> Name, @ViewBuilder figures: () -> Figures,
         @ViewBuilder trailing: () -> Trailing
     ) -> some View {
@@ -345,13 +412,17 @@ struct ProviderGridView: View {
             figures().frame(maxWidth: .infinity, alignment: .leading)
             trailing().frame(width: 8)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 14 - inset)
     }
 
     private func line<Name: View, Figures: View>(
+        inset: CGFloat = 0,
         @ViewBuilder _ name: () -> Name, @ViewBuilder figures: () -> Figures
     ) -> some View {
-        line(name: name, figures: figures) { Color.clear }
+        // Zero height: a bare `Color.clear` takes any height it is offered,
+        // which let the header row and a model line soak up or give away the
+        // popover's slack and squeezed the open group's card.
+        line(inset: inset, name: name, figures: figures) { Color.clear.frame(height: 0) }
     }
 
     private func columns<Cell: View>(@ViewBuilder _ cell: @escaping (WindowColumn) -> Cell) -> some View {
@@ -387,9 +458,8 @@ struct ProviderGridView: View {
             let reset: Date?
             switch summary {
             case .average(let remaining, let reported, let count):
-                let spent = group.spentCount(for: column)
                 result = "\(GlancePresentation.usedPercentSpoken(1 - remaining)) used across \(reported) of \(count) pools"
-                    + (spent > 0 ? ", \(spent) of them spent" : "")
+                    + group.averageDetail(for: column)
                     + group.inactiveWindowAvailability(for: column)
                 reset = nil
             case .spent(let next, let exhausted, let blocked):
@@ -414,7 +484,7 @@ struct ProviderGridView: View {
 
     @ViewBuilder
     private func summaryCell(_ summary: ProviderGridPresentation.Summary, column: WindowColumn,
-                             coverage: [Bool], spent: Int, availability: String, stale: Bool,
+                             coverage: [Bool], detail: String, availability: String, stale: Bool,
                              dimmed: Bool = false) -> some View {
         switch summary {
         case .window(let window):
@@ -443,7 +513,7 @@ struct ProviderGridView: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(column.spokenName): \(GlancePresentation.usedPercentSpoken(1 - remaining)) used across \(reported) of \(count) pools"
-                + (spent > 0 ? ", \(spent) of them spent" : "") + availability)
+                + detail + availability)
         }
     }
 

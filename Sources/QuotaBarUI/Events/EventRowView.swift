@@ -9,14 +9,19 @@ extension EventsPresentation {
         switch kind {
         case .usageReset:         Theme.primary
         case .usageRestored:      Theme.healthy
-        case .resetCreditGranted: Color(hexString: "#5EEAD4") ?? Theme.healthy
-        case .newModel:           Color(hexString: "#C4B5FD") ?? Theme.primary
+        case .resetCreditGranted: resetCreditTint
+        case .newModel:           newModelTint
         case .priceChange:        Theme.tertiary
         case .vendorReset:        Theme.healthy
         case .outageStarted:      Theme.error
         case .outageResolved:     Theme.healthy
         }
     }
+
+    /// Teal and violet with a deep light value: the pale dark-mode tints
+    /// measured 1.4:1 and 1.7:1 as chip text on white.
+    static let resetCreditTint = Theme.adaptive(light: 0x0f766e, dark: 0x5eead4)
+    static let newModelTint = Theme.adaptive(light: 0x6d28d9, dark: 0xc4b5fd)
 }
 
 /// One compact event row: vendor mark, one-line title, and a caption naming

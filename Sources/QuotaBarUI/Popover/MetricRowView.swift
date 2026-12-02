@@ -113,7 +113,7 @@ struct MetricRowView: View {
         .frame(minHeight: Theme.rowMinHeight)
         .background(
             RoundedRectangle(cornerRadius: 10)
-                .fill(isHovered ? Color.white.opacity(0.06) : Color.clear)
+                .fill(isHovered ? Theme.onSurface.opacity(0.06) : Color.clear)
                 .padding(.horizontal, -6)
         )
         .contentShape(Rectangle())
@@ -237,7 +237,7 @@ struct MetricRowView: View {
                     .fill(Theme.card)
                     .overlay {
                         RoundedRectangle(cornerRadius: Theme.rowAvatarSize * 0.23)
-                            .fill(Color.white.opacity(isHovered ? 0.06 : 0))
+                            .fill(Theme.onSurface.opacity(isHovered ? 0.06 : 0))
                     }
             }
 

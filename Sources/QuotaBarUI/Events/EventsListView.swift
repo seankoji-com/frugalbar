@@ -129,11 +129,15 @@ struct EventsListView: View {
                 // The checkmark is the non-colour channel for "selected".
                 Image(systemName: isOn ? "checkmark" : kind.symbolName)
                     .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(isOn ? tint : Theme.onSurfaceVariant)
+                // The label is text, so it takes a text colour: a kind's tint
+                // on its own wash missed 4.5:1 for most kinds in light mode.
+                // The tint stays on the glyph, wash and border.
                 Text(kind.title)
                     .font(.system(size: 11, weight: .medium))
                     .lineLimit(1)
+                    .foregroundStyle(isOn ? Theme.onSurface : Theme.onSurfaceVariant)
             }
-            .foregroundStyle(isOn ? tint : Theme.onSurfaceVariant.opacity(0.7))
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(isOn ? tint.opacity(0.16) : Color.clear)

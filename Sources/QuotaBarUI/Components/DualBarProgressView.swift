@@ -32,6 +32,9 @@ public struct DualBarProgressView: View {
     /// The pace tick stands slightly proud of the track.
     static let tickHeight: CGFloat = barHeight + 3.5
     static let tickWidth: CGFloat = 2
+    /// Meaningfully ahead of pace. One instance, so a comparison of two
+    /// readings of it is equal: each `Theme.adaptive` call makes a new colour.
+    nonisolated static let aheadOfPace = Theme.adaptive(light: 0x9c5100, dark: 0xf5b826)
 
     public init(metrics: DualBarMetrics, showsLabel: Bool = true, presentedPaceMarker: Double? = nil,
                 showsExhaustionPattern: Bool = false) {
@@ -94,14 +97,14 @@ public struct DualBarProgressView: View {
             // The model's "meaningfully ahead" margin, not any difference at
             // all: a window barely open would otherwise be amber at 6% used
             // against 2% elapsed.
-            return Color(red: 0.96, green: 0.72, blue: 0.15)
+            return aheadOfPace
         } else {
             return Theme.healthy
         }
     }
 
     private var trackColor: Color {
-        Color.white.opacity(0.08)
+        Theme.onSurface.opacity(0.08)
     }
 
     @ViewBuilder
@@ -113,20 +116,22 @@ public struct DualBarProgressView: View {
             RoundedRectangle(cornerRadius: Self.barHeight / 2)
                 .strokeBorder(labelColor, style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
                 .frame(width: w, height: Self.barHeight)
+        } else if WindowGridPresentation.isExhausted(metrics) {
+            // Every exhausted fill is the popover's spent track (owner, 2 Dec
+            // 2026): dark stripes on a solid red measured 1.5:1, while
+            // `SpentTrack`'s pattern clears 3:1. `showsExhaustionPattern` now
+            // only adds the nosign glyph.
+            SpentTrack()
+                .frame(width: w, height: Self.barHeight)
+                .accessibilityHidden(true)
         } else if let consumed = consumedPct, consumed > 0 {
             // A sliver stays visible at very low values so a small figure
             // reads as "a little used" rather than "not drawn".
+            // The ahead-of-pace amber is a text tone; the bar takes the fill
+            // amber, as the popover's bars do (`Theme.cautionFill`).
             Rectangle()
-                .fill(labelColor)
+                .fill(labelColor == Self.aheadOfPace ? Theme.cautionFill : labelColor)
                 .frame(width: max(3, consumed * w), height: Self.barHeight)
-                .overlay {
-                    if showsExhaustionPattern, WindowGridPresentation.isExhausted(metrics) {
-                        ExhaustionStripes()
-                            .fill(Color.black.opacity(0.24))
-                            .clipped()
-                            .accessibilityHidden(true)
-                    }
-                }
                 .animation(.easeOut(duration: 0.35), value: consumed)
         }
         // No reading and not blocked: the track alone. A fill here would be
@@ -154,7 +159,7 @@ public struct DualBarProgressView: View {
                         // A light core in a dark knockout, as `UsageBar` draws
                         // it: a soft shadow left the core at 1.6:1 on the fill.
                         Capsule()
-                            .fill(Color.white.opacity(0.9))
+                            .fill(Theme.onSurface.opacity(0.9))
                             .frame(width: Self.tickWidth, height: Self.tickHeight)
                             .padding(1)
                             .background(Capsule().fill(Theme.surface))

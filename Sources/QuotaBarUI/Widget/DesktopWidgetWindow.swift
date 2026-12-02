@@ -97,8 +97,8 @@ public enum DesktopWidgetWindow {
         created.isMovableByWindowBackground = true
         created.hidesOnDeactivate = false
         created.isReleasedWhenClosed = false
-        created.appearance = NSAppearance(named: .darkAqua)
-        created.backgroundColor = NSColor(red: 0x0a / 255.0, green: 0x0a / 255.0, blue: 0x0b / 255.0, alpha: 0.94)
+        created.backgroundColor = Theme.adaptiveNSColor(light: Theme.rgb(0xececef, alpha: 0.94),
+                                                        dark: Theme.rgb(0x0a0a0b, alpha: 0.94))
         created.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
         created.minSize = minimumSize
         created.contentViewController = NSHostingController(rootView: DesktopWidgetView(store: store))

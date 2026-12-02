@@ -71,14 +71,59 @@ struct ProviderGridPresentation {
         /// only: a spent 5H window resets within the hour and leaves the week
         /// and the month alone.
         ///
-        /// Nil when the pool published nothing for the column, is not current,
-        /// or the vendor blocked that window itself: a blocked figure is the
-        /// vendor's, not headroom.
+        /// A pool the vendor says has no window in `column` brings its next
+        /// longer window's figure instead (owner, 2 Dec 2026): a pool with no
+        /// 5H cap can still take a five-hour job, up to what its week has left.
+        /// Leaving it out averaged the 5H column over only the spent pools and
+        /// drew a group with a usable account as 100% used. The substitute is
+        /// that window's measured figure, never an invented one, and only the
+        /// group's average reads it: the pool's own row still draws nothing in
+        /// a column it does not publish.
+        ///
+        /// Nil when the pool published nothing for the column or any longer
+        /// one, is not current, or the vendor blocked that window itself: a
+        /// blocked figure is the vendor's, not headroom.
         func headroom(for column: WindowColumn) -> Double? {
-            guard isCurrent, let window = windows[column], !window.bar.isBlocked else { return nil }
-            let empties = window.isSpent
-                || windows.contains { $0.key.rawValue > column.rawValue && $0.value.isSpent }
-            return empties ? 0 : window.remaining
+            guard isCurrent else { return nil }
+            let longerSpent = windows.contains { $0.key.rawValue > column.rawValue && $0.value.isSpent }
+            if let window = windows[column] {
+                guard !window.bar.isBlocked else { return nil }
+                return window.isSpent || longerSpent ? 0 : window.remaining
+            }
+            guard let next = windows.filter({ $0.key.rawValue > column.rawValue })
+                .min(by: { $0.key.rawValue < $1.key.rawValue })?.value else { return nil }
+            // A spent longer window is measured, and it empties every shorter
+            // one whether or not that one was read.
+            if longerSpent { return 0 }
+            guard confirmsNoWindow(in: column) else { return nil }
+            return next.remaining
+        }
+
+        /// Whether the vendor said this pool has no window in `column`, rather
+        /// than its reading being lost. Only then may a longer window's
+        /// headroom stand in (review of 2 Dec 2026): an absent column is
+        /// otherwise indistinguishable from one the decoder dropped (OpenCode
+        /// Go omits a rolling window that carries no percentage), and drawing
+        /// the week's headroom for it would be a synthesised figure. Claude
+        /// publishes `five_hour: null` for a window not yet started, and the
+        /// decoder keeps that apart from an omitted or malformed one
+        /// (`claudeFiveHourInactive`); no other vendor states an absence yet.
+        private func confirmsNoWindow(in column: WindowColumn) -> Bool {
+            snapshot.vendorId == .claude && column == .fiveHour && snapshot.claudeFiveHourInactive
+        }
+
+        /// This pool brings its longer window's headroom to `column`. A pool
+        /// at zero because that window is spent is counted as spent instead.
+        func standsIn(for column: WindowColumn) -> Bool {
+            windows[column] == nil && (headroom(for: column) ?? 0) > 0
+        }
+
+        /// It counts at zero in `column` because the vendor blocked a longer
+        /// window, not because the pool used it up.
+        func isZeroByBlock(in column: WindowColumn) -> Bool {
+            headroom(for: column) == 0
+                && windows[column]?.isSpent != true
+                && windows.contains { $0.key.rawValue > column.rawValue && $0.value.bar.isBlocked }
         }
 
         /// Availability in an inactive window belongs to the dots alone.
@@ -89,13 +134,34 @@ struct ProviderGridPresentation {
                 && isCurrent && state == .usable && windows[.fiveHour] == nil
         }
 
+        /// The rail's verdict for this row: spent or blocked is red, a usable
+        /// pool on its bonus or with a plan window drawn amber or coral is
+        /// amber, any other usable pool is green. A pool whose figures do not
+        /// describe now (stale, awaiting a reading, unreadable) has no verdict:
+        /// failure must never render as health.
+        var health: Health {
+            // Freshness first: a spent window whose reset has passed is
+            // awaiting a reading, not still spent (review of 2 Dec 2026).
+            guard isCurrent else { return .unknown }
+            if isSpent { return .spent }
+            guard isUsable else { return .unknown }
+            if state == .onBonus { return .caution }
+            let plan = Array(windows.values) + (nonstandardPlanBar.map {
+                [GlancePresentation.window(for: $0, now: now)]
+            } ?? [])
+            return plan.contains(where: GlanceColors.isCaution) ? .caution : .healthy
+        }
+
         func offersHeadroom(for column: WindowColumn) -> Bool {
             if column == .fiveHour, canStartClaudeFiveHourWindow { return true }
             return (headroom(for: column) ?? 0) > 0
         }
 
+        private let now: Date
+
         init(snapshot: QuotaSnapshot, group: VendorIdentifier, now: Date) {
             self.snapshot = snapshot
+            self.now = now
             let pool = GlancePresentation.pool(for: snapshot, now: now, ambiguous: false)
             state = pool?.state ?? .unreadable
             returnsAt = pool?.returnsAt
@@ -172,6 +238,12 @@ struct ProviderGridPresentation {
         }
     }
 
+    /// What a row's left rail says (owner, 2 Dec 2026). `unknown` draws a
+    /// neutral rail: no reading is not a verdict either way.
+    enum Health: Equatable {
+        case healthy, caution, spent, unknown
+    }
+
     enum Summary: Equatable {
         case window(Window)
         case average(remaining: Double, reported: Int, count: Int)
@@ -192,6 +264,18 @@ struct ProviderGridPresentation {
         }
 
         var allSpent: Bool { !pools.isEmpty && pools.allSatisfy(\.isSpent) }
+
+        /// The group's rail answers "can I start a job here?", so it takes its
+        /// best pool's verdict: one healthy account makes the group green.
+        /// Red only when no pool is usable and one is confirmed spent, as the
+        /// menu bar claims; spent beside unreadable pools is not "all spent".
+        var health: Health {
+            let verdicts = pools.map(\.health)
+            if verdicts.contains(.healthy) { return .healthy }
+            if verdicts.contains(.caution) { return .caution }
+            if verdicts.contains(.spent) { return .spent }
+            return .unknown
+        }
         var nextReturn: Date? { allSpent ? pools.compactMap(\.returnsAt).min() : nil }
 
         /// The group's status in words — "2 usable · 3 blocked · 2 spent" — for
@@ -250,7 +334,36 @@ struct ProviderGridPresentation {
         /// spent longer window. They are the red dots that still count toward
         /// the average, and the spoken label says how many there are.
         func spentCount(for column: WindowColumn) -> Int {
-            pools.filter { $0.headroom(for: column) == 0 }.count
+            pools.filter { $0.headroom(for: column) == 0 && !$0.isZeroByBlock(in: column) }.count
+        }
+
+        /// Pools counted at 0 because the vendor blocked a longer window; the
+        /// spoken label names them apart from pools that used theirs up.
+        func blockedCount(for column: WindowColumn) -> Int {
+            pools.filter { $0.isZeroByBlock(in: column) }.count
+        }
+
+        /// Pools whose figure in this column is a longer window's, so the
+        /// spoken label can say the average borrows it.
+        func standInCount(for column: WindowColumn) -> Int {
+            pools.filter { $0.standsIn(for: column) }.count
+        }
+
+        /// What an averaged column's spoken label adds after "N% used across
+        /// R of C pools": how many count at zero and why, and how many bring a
+        /// longer window's figure. One wording for the row and the cell.
+        func averageDetail(for column: WindowColumn) -> String {
+            let spent = spentCount(for: column), blocked = blockedCount(for: column)
+            let standIns = standInCount(for: column)
+            var parts: [String] = []
+            if spent > 0 { parts.append("\(spent) of them spent") }
+            if blocked > 0 { parts.append("\(blocked) blocked") }
+            if standIns == 1 {
+                parts.append("1 has no \(column.spokenName) window and counts its longer one")
+            } else if standIns > 1 {
+                parts.append("\(standIns) have no \(column.spokenName) window and count their longer ones")
+            }
+            return parts.map { ", " + $0 }.joined()
         }
 
         func summary(for column: WindowColumn) -> Summary? {

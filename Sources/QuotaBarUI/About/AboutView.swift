@@ -123,8 +123,7 @@ public enum AboutWindow {
         created.titlebarAppearsTransparent = true
         created.titleVisibility = .hidden
         created.isMovableByWindowBackground = true
-        created.appearance = NSAppearance(named: .darkAqua)
-        created.backgroundColor = NSColor.black
+        created.backgroundColor = Theme.surfaceNSColor
         created.isReleasedWhenClosed = false
         created.center()
 

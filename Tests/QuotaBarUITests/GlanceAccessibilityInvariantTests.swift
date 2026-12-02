@@ -36,12 +36,32 @@ struct GlanceAccessibilityInvariantTests {
         }
     }
 
-    private func resolve(_ color: Color, appearance name: NSAppearance.Name = .darkAqua) -> SRGB {
+    /// The appearance a token resolves under when a pair does not name one.
+    /// The token tests run once per appearance (owner, 2 Dec 2026: the app
+    /// follows the system), so every pair must hold in light and in dark.
+    @TaskLocal static var appearance: NSAppearance.Name = .darkAqua
+
+    nonisolated static let appearances: [String] = ["dark", "light"]
+
+    private static func named(_ mode: String) -> NSAppearance.Name {
+        mode == "light" ? .aqua : .darkAqua
+    }
+
+    private func resolve(_ color: Color, appearance name: NSAppearance.Name? = nil) -> SRGB {
         resolveNSColor(NSColor(color), appearance: name)
     }
 
-    private func resolveNSColor(_ nsColor: NSColor, appearance name: NSAppearance.Name = .darkAqua) -> SRGB {
-        let appearance = NSAppearance(named: name) ?? NSApp.effectiveAppearance
+    /// The pace tick is a light line in a dark knockout in dark mode and the
+    /// reverse in light. Over a fill, whichever edge stands off it carries the
+    /// tick's shape.
+    private func tickEdge(on fill: SRGB) -> SRGB {
+        let knockout = resolve(Theme.surface), core = resolve(Theme.onSurface)
+        return contrastRatio(foreground: knockout, background: fill)
+            >= contrastRatio(foreground: core, background: fill) ? knockout : core
+    }
+
+    private func resolveNSColor(_ nsColor: NSColor, appearance name: NSAppearance.Name? = nil) -> SRGB {
+        let appearance = NSAppearance(named: name ?? Self.appearance) ?? NSApp.effectiveAppearance
         var result = SRGB(r: 0, g: 0, b: 0, a: 1)
         appearance.performAsCurrentDrawingAppearance {
             if let srgb = nsColor.usingColorSpace(.sRGB) {
@@ -74,8 +94,12 @@ struct GlanceAccessibilityInvariantTests {
 
     // MARK: - WCAG AA Small Text (>= 4.5:1)
 
-    @Test("All small-text foreground/background token pairs meet WCAG AA (>= 4.5:1)")
-    func smallTextContrastMeetsWCAGAA() {
+    @Test("All small-text foreground/background token pairs meet WCAG AA (>= 4.5:1)", arguments: appearances)
+    func smallTextContrastMeetsWCAGAA(mode: String) {
+        Self.$appearance.withValue(Self.named(mode)) { smallTextContrast(mode: mode) }
+    }
+
+    private func smallTextContrast(mode: String) {
         let surface = resolve(Theme.surface)
         let card = resolve(Theme.card)
         let containerLow = resolve(Theme.surfaceContainerLow)
@@ -101,6 +125,15 @@ struct GlanceAccessibilityInvariantTests {
             ("onSurfaceVariant(0.8) on card", resolve(Theme.onSurfaceVariant.opacity(0.8)), card),
             ("onSurfaceVariant(0.8) on surfaceContainerHigh", resolve(Theme.onSurfaceVariant.opacity(0.8)), containerHigh),
 
+            // An open group's card (surfaceContainerHigh) carries the pool rows'
+            // captions: reset countdowns, stale notes, spent words.
+            ("outline on open group card", resolve(Theme.outline), containerHigh),
+            ("tertiary on open group card", resolve(Theme.tertiary), containerHigh),
+            ("error on open group card", resolve(Theme.error), containerHigh),
+            // The same captions on a hovered row inside the card.
+            ("outline on hovered open group row", resolve(Theme.outline), resolve(Theme.rowHover).over(containerHigh)),
+            ("tertiary on hovered open group row", resolve(Theme.tertiary), resolve(Theme.rowHover).over(containerHigh)),
+            ("error on hovered open group row", resolve(Theme.error), resolve(Theme.rowHover).over(containerHigh)),
             ("outline on surface", resolve(Theme.outline), surface),
             ("outline on card", resolve(Theme.outline), card),
             ("outline on expandedRowBg", resolve(Theme.outline), expandedRowBg),
@@ -124,10 +157,10 @@ struct GlanceAccessibilityInvariantTests {
             ("stale reset caption (outline) on expandedRow", resolve(Theme.outline), resolve(Theme.surfaceContainerHighest.opacity(0.22)).over(card)),
 
             // Menu bar caveat & critical text on dark and light menu bars
-            ("MenuBar caveat on dark menu bar", resolveNSColor(MenuBarGlance.color(for: .caveat), appearance: .darkAqua), card),
+            ("MenuBar caveat on dark menu bar", resolveNSColor(MenuBarGlance.color(for: .caveat), appearance: .darkAqua), resolve(Theme.card, appearance: .darkAqua)),
             ("MenuBar caveat on light menu bar (#f0f0f0)", resolveNSColor(MenuBarGlance.color(for: .caveat), appearance: .aqua), hex(0xf0f0f0)),
             ("MenuBar caveat on white menu bar", resolveNSColor(MenuBarGlance.color(for: .caveat), appearance: .aqua), hex(0xffffff)),
-            ("MenuBar critical on dark menu bar", resolveNSColor(MenuBarGlance.color(for: .critical), appearance: .darkAqua), card),
+            ("MenuBar critical on dark menu bar", resolveNSColor(MenuBarGlance.color(for: .critical), appearance: .darkAqua), resolve(Theme.card, appearance: .darkAqua)),
             ("MenuBar critical on light menu bar (#f0f0f0)", resolveNSColor(MenuBarGlance.color(for: .critical), appearance: .aqua), hex(0xf0f0f0)),
             ("MenuBar critical on white menu bar", resolveNSColor(MenuBarGlance.color(for: .critical), appearance: .aqua), hex(0xffffff)),
 
@@ -139,16 +172,37 @@ struct GlanceAccessibilityInvariantTests {
             ("systemSecondaryText on light Settings form", resolve(Theme.systemSecondaryText, appearance: .aqua), lightSettingsBg),
         ]
 
-        for (label, fg, bg) in pairs {
+        // A History filter chip's label: onSurface on a selected chip's 16%
+        // wash of its kind's tint, onSurfaceVariant on an unselected one.
+        let chips = AIEventKind.allCases.flatMap { kind -> [(String, SRGB, SRGB)] in
+            let wash = resolve(EventsPresentation.kindTint(kind).opacity(0.16)).over(surface)
+            return [("\(kind) selected chip label", resolve(Theme.onSurface), wash),
+                    ("unselected chip label", resolve(Theme.onSurfaceVariant), surface)]
+        }
+
+        // The stale-count badge on a group header: its count on the badge's
+        // amber wash, on a collapsed row and on an open group's header.
+        let headers = [("row", card),
+                       ("open header", resolve(Theme.onSurface.opacity(ProviderGridView.openHeaderTint)).over(containerHigh)),
+                       ("hovered open header", resolve(Theme.onSurface.opacity(ProviderGridView.openHeaderHoverTint)).over(containerHigh))]
+        let badges = headers.map { name, ground in
+            ("stale badge count on \(name)", resolve(Theme.onSurface), resolve(Theme.tertiary.opacity(0.16)).over(ground))
+        }
+
+        for (label, fg, bg) in pairs + chips + badges {
             let ratio = contrastRatio(foreground: fg, background: bg)
-            #expect(ratio >= 4.5, "\(label) measured \(String(format: "%.2f", ratio)):1 (required >= 4.5:1)")
+            #expect(ratio >= 4.5, "\(mode): \(label) measured \(String(format: "%.2f", ratio)):1 (required >= 4.5:1)")
         }
     }
 
     // MARK: - WCAG AA Non-Text UI Components (>= 3.0:1)
 
-    @Test("All non-text UI component token pairs meet WCAG AA (>= 3.0:1)")
-    func uiComponentContrastMeetsWCAGAA() {
+    @Test("All non-text UI component token pairs meet WCAG AA (>= 3.0:1)", arguments: appearances)
+    func uiComponentContrastMeetsWCAGAA(mode: String) {
+        Self.$appearance.withValue(Self.named(mode)) { uiComponentContrast(mode: mode) }
+    }
+
+    private func uiComponentContrast(mode: String) {
         let surface = resolve(Theme.surface)
         let card = resolve(Theme.card)
         let track = resolve(Theme.surfaceContainerHighest)
@@ -157,8 +211,8 @@ struct GlanceAccessibilityInvariantTests {
         let pairs: [(String, SRGB, SRGB)] = [
             ("healthy fill on card", resolve(Theme.healthy), card),
             ("healthy fill on track", resolve(Theme.healthy), track),
-            ("tertiary fill on card", resolve(Theme.tertiary), card),
-            ("tertiary fill on track", resolve(Theme.tertiary), track),
+            ("caution fill on card", resolve(Theme.cautionFill), card),
+            ("caution fill on track", resolve(Theme.cautionFill), track),
             ("error fill on card", resolve(Theme.error), card),
             ("error fill on track", resolve(Theme.error), track),
             ("errorBold fill on card", resolve(Theme.errorBold), card),
@@ -168,16 +222,26 @@ struct GlanceAccessibilityInvariantTests {
             ("primary fill on card", resolve(Theme.primary), card),
             ("primary fill on track", resolve(Theme.primary), track),
             ("pace marker (onSurface) on track", resolve(Theme.onSurface), track),
-            // Over a fill the tick's knockout (Theme.surface) is its edge.
-            ("pace marker knockout on healthy fill", resolve(Theme.surface), resolve(Theme.healthy)),
-            ("pace marker knockout on tertiary fill", resolve(Theme.surface), resolve(Theme.tertiary)),
-            ("pace marker knockout on error fill", resolve(Theme.surface), resolve(Theme.error)),
-            // A spent track's stripes against their own wash, and against the
-            // row (hovered included), which carries the bar's shape.
-            ("spent stripes on spent wash (card)", resolve(Theme.errorBold),
-             resolve(Theme.errorBold.opacity(SpentTrack.baseOpacity)).over(card)),
-            ("spent stripes on spent wash (row hover)", resolve(Theme.errorBold),
-             resolve(Theme.errorBold.opacity(SpentTrack.baseOpacity)).over(resolve(Theme.rowHover).over(card))),
+            // Over a fill the tick's knockout or its core is its edge.
+            ("pace marker on healthy fill", tickEdge(on: resolve(Theme.healthy)), resolve(Theme.healthy)),
+            ("pace marker on caution fill", tickEdge(on: resolve(Theme.cautionFill)), resolve(Theme.cautionFill)),
+            ("pace marker on error fill", tickEdge(on: resolve(Theme.error)), resolve(Theme.error)),
+            // A spent track's stripes against their own wash, which sits on an
+            // opaque `Theme.surface` base whatever the row behind it is.
+            ("spent stripes on spent wash", resolve(Theme.errorBold),
+             resolve(Theme.errorBold.opacity(SpentTrack.baseOpacity)).over(surface)),
+            // The stripes against every row a spent bar sits on carry the
+            // bar's shape: a row, a hovered row, an open group's card and its
+            // header (resting and hovered), as the views draw them.
+            ("spent stripes on card", resolve(Theme.errorBold), card),
+            ("spent stripes on hovered row", resolve(Theme.errorBold), resolve(Theme.rowHover).over(card)),
+            ("spent stripes on open group card", resolve(Theme.errorBold), resolve(Theme.surfaceContainerHigh)),
+            ("spent stripes on hovered open group row", resolve(Theme.errorBold),
+             resolve(Theme.rowHover).over(resolve(Theme.surfaceContainerHigh))),
+            ("spent stripes on open group header", resolve(Theme.errorBold),
+             resolve(Theme.onSurface.opacity(ProviderGridView.openHeaderTint)).over(resolve(Theme.surfaceContainerHigh))),
+            ("spent stripes on hovered open group header", resolve(Theme.errorBold),
+             resolve(Theme.onSurface.opacity(ProviderGridView.openHeaderHoverTint)).over(resolve(Theme.surfaceContainerHigh))),
             // A track's extent: its hairline edge against the row and hover.
             ("usage track edge on card", resolve(Theme.outline.opacity(GlanceColors.trackEdgeOpacity)).over(card), card),
             ("usage track edge on hovered row",
@@ -185,17 +249,49 @@ struct GlanceAccessibilityInvariantTests {
              resolve(Theme.rowHover).over(card)),
             // A stale bar dims its track and fill but not its tick
             // (`UsageBar.dimmed`): the knockout against a dimmed fill.
-            ("pace marker knockout on dimmed tertiary fill",
-             resolve(Theme.surface), resolve(Theme.tertiary.opacity(UsageBar.dimmedOpacity)).over(card)),
-            ("pace marker knockout on stale healthy fill",
-             resolve(Theme.surface), resolve(Theme.healthy.opacity(0.55)).over(card)),
+            ("pace marker on dimmed caution fill",
+             tickEdge(on: resolve(Theme.cautionFill.opacity(UsageBar.dimmedOpacity)).over(card)),
+             resolve(Theme.cautionFill.opacity(UsageBar.dimmedOpacity)).over(card)),
+            ("pace marker on stale healthy fill",
+             tickEdge(on: resolve(Theme.healthy.opacity(0.55)).over(card)),
+             resolve(Theme.healthy.opacity(0.55)).over(card)),
             ("chart mode selected pill (primary) on well", resolve(Theme.primary), resolve(Theme.surfaceContainerLowest)),
-            ("MenuBar critical on dark menu bar", resolveNSColor(MenuBarGlance.color(for: .critical)), card),
+            ("MenuBar critical on menu bar", resolveNSColor(MenuBarGlance.color(for: .critical)), card),
+            // An open group's card edge against the card around it.
+            ("open group card edge on card", resolve(ProviderGridView.cardEdge).over(card), card),
         ]
 
-        for (label, fg, bg) in pairs {
+        // Health rails, on a row and inside an open group's card. The
+        // neutral rail is deliberately faint: it carries no verdict.
+        let containerHigh = resolve(Theme.surfaceContainerHigh)
+        let rails = [ProviderGridPresentation.Health.healthy, .caution, .spent].flatMap { health in
+            [("\(health) rail on card", resolve(ProviderGridView.railColor(health)), card),
+             ("\(health) rail on open group card", resolve(ProviderGridView.railColor(health)), containerHigh)]
+        }
+        // Event markers on the History and inspector charts, and a selected
+        // chip's glyph on its own wash.
+        let markers = AIEventKind.allCases.flatMap { kind in
+            let tint = resolve(EventsPresentation.kindTint(kind))
+            return [("\(kind) marker on card", tint, card),
+                    ("\(kind) marker on chart well", tint, resolve(Theme.surfaceContainerLowest)),
+                    ("\(kind) chip glyph on its wash", tint,
+                     resolve(EventsPresentation.kindTint(kind).opacity(0.16)).over(surface))]
+        }
+
+        // The Tokens chart's stacked layers, at the opacity this appearance
+        // draws them, on the widget panel.
+        let lightMode = Self.appearance == .aqua
+        let layers = TokenUsagePresentation.tokenVendors.map { vendor in
+            ("\(vendor) token layer on widget panel",
+             resolve(TokenUsageChartView.layerColor(vendor).opacity(TokenUsageChartView.layerOpacity(light: lightMode))).over(surface),
+             surface)
+        }
+        // The stale badge's warning glyph on its own wash.
+        let staleGlyph = [("stale badge glyph on its wash", resolve(Theme.tertiary), resolve(Theme.tertiary.opacity(0.16)).over(card))]
+
+        for (label, fg, bg) in pairs + rails + markers + layers + staleGlyph {
             let ratio = contrastRatio(foreground: fg, background: bg)
-            #expect(ratio >= 3.0, "\(label) measured \(String(format: "%.2f", ratio)):1 (required >= 3.0:1)")
+            #expect(ratio >= 3.0, "\(mode): \(label) measured \(String(format: "%.2f", ratio)):1 (required >= 3.0:1)")
         }
     }
 

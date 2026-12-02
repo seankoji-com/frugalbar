@@ -43,7 +43,6 @@ struct DesktopWidgetView: View {
         .padding(.top, 26)   // clear the transparent title bar's close button
         .padding(.bottom, 12)
         .frame(minWidth: 320, minHeight: 240)
-        .preferredColorScheme(.dark)
         .task(id: LoadKey(filters: filters, generation: generation)) {
             await reload()
         }

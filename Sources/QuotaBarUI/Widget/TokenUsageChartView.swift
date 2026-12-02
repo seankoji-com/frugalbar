@@ -10,9 +10,24 @@ struct TokenUsageChartView: View {
     let chart: TokenUsagePresentation.Chart
     let range: HistoryPresentation.TimeRange
 
-    private func color(_ vendor: VendorIdentifier) -> Color {
-        Color(hexString: TokenUsagePresentation.layerColorHex(for: vendor)) ?? Theme.primary
+    @Environment(\.colorScheme) private var colorScheme
+
+    private func color(_ vendor: VendorIdentifier) -> Color { Self.layerColor(vendor) }
+
+    /// A provider's layer colour: its accent in dark mode, darkened by a
+    /// third in light, where the accents at the layer's opacity measured
+    /// 1.6–1.9:1 on the panel (review of 2 Dec 2026).
+    nonisolated static func layerColor(_ vendor: VendorIdentifier) -> Color {
+        let hex = TokenUsagePresentation.layerColorHex(for: vendor)
+        guard let value = Int(hex.dropFirst(), radix: 16) else { return Theme.primary }
+        let dark = Theme.rgb(value)
+        return Theme.adaptive(light: dark.blended(withFraction: 0.35, of: .black) ?? dark, dark: dark)
     }
+
+    /// The stacked areas' opacity. Light mode keeps more of the layer, so the
+    /// darkened colour still clears 3:1 on the panel. Dark is 66%: at 62%
+    /// OpenAI's green measured 2.98:1 on the near-black panel.
+    nonisolated static func layerOpacity(light: Bool) -> Double { light ? 0.85 : 0.66 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -39,7 +54,7 @@ struct TokenUsageChartView: View {
                         series: .value("Area", name)
                     )
                     .foregroundStyle(by: .value("Provider", name))
-                    .opacity(0.62)
+                    .opacity(Self.layerOpacity(light: colorScheme == .light))
                     .interpolationMethod(.monotone)
                 }
             }
@@ -70,7 +85,7 @@ struct TokenUsageChartView: View {
                         Text(TokenUsagePresentation.compact(Int(tokens)))
                             .font(.system(size: 9.5, weight: .medium))
                             .monospacedDigit()
-                            .foregroundStyle(Theme.onSurfaceVariant.opacity(0.7))
+                            .foregroundStyle(Theme.outline)
                     }
                 }
             }
@@ -84,7 +99,7 @@ struct TokenUsageChartView: View {
                         Text(Self.axisLabel(date, range: range))
                             .font(.system(size: 9.5))
                             .monospacedDigit()
-                            .foregroundStyle(Theme.onSurfaceVariant.opacity(0.7))
+                            .foregroundStyle(Theme.outline)
                     }
                 }
             }

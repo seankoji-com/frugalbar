@@ -192,7 +192,7 @@ public enum VendorSVGLogo {
 
 
 /// Official vendor mark with a status badge, or, when a quota is exhausted, a
-/// greyscale mark in a red ring with a reset-countdown tag.
+/// greyscale mark with a red reset-countdown tag.
 public struct VendorAvatarView: View {
 
     let vendorId: VendorIdentifier
@@ -202,6 +202,7 @@ public struct VendorAvatarView: View {
     let exhaustedReset: String?
     let showsResetOverlay: Bool
     let size: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(
         vendorId: VendorIdentifier,
@@ -281,7 +282,7 @@ public struct VendorAvatarView: View {
         case none
         /// Existing inspector and widget treatment.
         case struckThrough
-        /// The logo in greyscale inside a red ring, with a top-left capsule
+        /// The logo in greyscale, with a top-left capsule
         /// carrying the published countdown, or a blocked glyph when the
         /// vendor supplied no reset date.
         case exhausted(reset: String?)
@@ -295,14 +296,17 @@ public struct VendorAvatarView: View {
         static let strikeTint = Theme.errorBold
     }
 
-    /// Geometry of the exhausted treatment (design B). The logo stays legible
-    /// in greyscale; the ring and capsule carry the state.
+    /// Geometry of the exhausted treatment. The logo stays legible in
+    /// greyscale; the countdown capsule carries the state. The red ring around
+    /// the logo was removed (owner, 2 Dec 2026): the row's rail, its striped
+    /// bars and the tag already say "spent", and a ring on every spent row
+    /// made the list read as a wall of red outlines.
     enum ExhaustedStyle {
         static let logoSaturation: Double = 0
         static let logoOpacity: Double = 0.55
-        static let ringWidth: CGFloat = 1.5
-        /// Negative inset: the ring sits just outside the rounded square.
-        static let ringInset: CGFloat = -3
+        /// A grey logo at 55% on a near-white row was barely identifiable
+        /// under its tag (review of 2 Dec 2026); light mode keeps more of it.
+        static let logoOpacityLight: Double = 0.75
         /// Top-left, clear of the name column to the right.
         static let badgeOffset = CGSize(width: -10, height: -7)
         static let badgeFontSize: CGFloat = 9.5
@@ -339,22 +343,18 @@ public struct VendorAvatarView: View {
         let overlay = Self.overlay(status: status, isExhausted: isExhausted,
                                    exhaustedReset: exhaustedReset, showsResetOverlay: showsResetOverlay)
         let treatment = Self.logoTreatment(for: overlay)
+        let isExhaustedOverlay: Bool = if case .exhausted = overlay { true } else { false }
         ZStack(alignment: .topTrailing) {
             ZStack {
                 // Greyscale, not faded out: the vendor stays recognisable.
                 mark
-                    .opacity(treatment.opacity)
+                    .opacity(isExhaustedOverlay && colorScheme == .light
+                             ? ExhaustedStyle.logoOpacityLight : treatment.opacity)
 
                 if overlay == .struckThrough {
                     Image(systemName: Overlay.strikeSymbol)
                         .font(.system(size: size * 0.78, weight: .heavy))
                         .foregroundStyle(Overlay.strikeTint)
-                }
-
-                if case .exhausted = overlay {
-                    RoundedRectangle(cornerRadius: size * 0.23 - ExhaustedStyle.ringInset)
-                        .strokeBorder(Overlay.exhaustedTint, lineWidth: ExhaustedStyle.ringWidth)
-                        .padding(ExhaustedStyle.ringInset)
                 }
             }
             .frame(width: size, height: size)
