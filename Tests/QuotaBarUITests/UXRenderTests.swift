@@ -355,10 +355,11 @@ struct UXRenderTests {
             return s
         }
 
-        // Claude's week is ahead of an even pace (62% used, 54% elapsed), so
-        // the inspector draws its amber fill and pace tick.
+        // Claude's week is ahead of an even pace (62% used, 40% elapsed: a
+        // lead past `aheadOfPaceLead` in the first half), so the inspector
+        // draws its amber fill and pace tick.
         let claude = snapshot("claude", .claude, "Claude", bars: [
-            bar("WK", 0.62, length: 7 * 86_400, resetsIn: 3.2 * 86_400),
+            bar("WK", 0.62, length: 7 * 86_400, resetsIn: 4.2 * 86_400),
             bar("5H", 0.18, length: 5 * 3600, resetsIn: 2.5 * 3600),
         ])
         // A window the vendor blocked part-way: striped to its 40% share.
@@ -369,17 +370,23 @@ struct UXRenderTests {
 
         let history = QuotaHistoryStore(
             databaseURL: directory.appendingPathComponent("light-fixture-\(UUID().uuidString).sqlite"))
+        // A day of polls: the week climbs, and the 5H window fills from each
+        // reset (every 18,000 s of the day) to 85% used before the next. A
+        // charted point takes its band from its own window's share, so the
+        // end of each 5H cycle, under 30% left, draws the warning marks.
         for step in stride(from: 86_400.0, through: 1800, by: -1800) {
             let t = 1 - step / 86_400
-            var polled = claude
-            polled.row1 = DualBarMetrics(primaryFraction: 0.30 + 0.32 * t, label: "WK",
-                                         resetsAt: claude.row1?.resetsAt, windowLength: 7 * 86_400)
-            polled.row2 = DualBarMetrics(primaryFraction: step.truncatingRemainder(dividingBy: 18_000) / 18_000 * 0.6,
-                                         label: "5H", windowLength: 5 * 3600)
+            let sinceFiveHourReset = (86_400 - step).truncatingRemainder(dividingBy: 18_000)
+            let polled = snapshot("claude", .claude, "Claude", bars: [
+                DualBarMetrics(primaryFraction: 0.30 + 0.32 * t, label: "WK",
+                               resetsAt: claude.row1?.resetsAt, windowLength: 7 * 86_400),
+                DualBarMetrics(primaryFraction: sinceFiveHourReset / 18_000 * 0.85, label: "5H", windowLength: 5 * 3600),
+            ])
             try await history.record([polled], now: now.addingTimeInterval(-step))
         }
         let events: [AIEvent] = [
-            (AIEventKind.usageReset, "5-hour window reset", -9_000.0),
+            // On a 5H reset of the fixture above: 86,400 − 14,400 = 4 × 18,000.
+            (AIEventKind.usageReset, "5-hour window reset", -14_400.0),
             (.vendorReset, "Anthropic reset every account's weekly limit", -40_000),
             (.resetCreditGranted, "Reset credit granted", -60_000),
             (.usageRestored, "Usage restored before the published reset", -20_000),
@@ -410,7 +417,6 @@ struct UXRenderTests {
         var buckets: [QuotaHistoryStore.TokenBucket] = []
         for i in 0..<(86_400 / bucket) {
             let start = window.anchor.addingTimeInterval(Double((firstIndex + i) * bucket))
-            guard start < now else { break }
             let wave = 1 + sin(Double(i) / 3)
             buckets.append(.init(source: "claude_code", start: start, tokens: Int(40_000 * wave) + 8_000, records: 4))
             buckets.append(.init(source: "codex", start: start, tokens: Int(25_000 * (2 - wave)) + 5_000, records: 3))

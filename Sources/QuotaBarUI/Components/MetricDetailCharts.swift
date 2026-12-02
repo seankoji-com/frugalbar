@@ -17,7 +17,7 @@ enum DetailChartStyle {
     static func color(for point: BurndownPresentation.Point) -> Color {
         if point.isBlocked || point.usedFraction >= QuotaSnapshot.exhaustionThreshold { return Theme.errorBold }
         if point.urgency == .critical { return Theme.error }
-        if point.urgency == .warning { return Theme.tertiary }
+        if point.urgency == .warning { return Theme.cautionFill }
         return Theme.healthy
     }
 
@@ -68,7 +68,7 @@ struct BurndownChartView: View {
 
     private var projectionColor: Color {
         // The verdict's colour: red only when it says the window runs out.
-        burndown.runOutVerdict(now: now).warns ? Theme.error : Theme.tertiary
+        burndown.runOutVerdict(now: now).warns ? Theme.error : Theme.cautionFill
     }
 
     var body: some View {

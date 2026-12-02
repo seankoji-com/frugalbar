@@ -462,15 +462,19 @@ public struct HistoryRootView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.onSurfaceVariant)
 
+            // Each bar prints the figure the sentence above says: rounding
+            // the allowance again here printed 39% beside "38% left".
             VStack(spacing: 6) {
                 paceProgressBar(
                     label: "Allowance left",
                     fraction: 1 - pace.consumedFraction,
+                    percent: left,
                     color: Self.paceFillColor(pace.status)
                 )
                 paceProgressBar(
                     label: "Window left",
                     fraction: 1 - pace.elapsedFraction,
+                    percent: timeLeft,
                     color: Theme.primary.opacity(0.85)
                 )
             }
@@ -484,7 +488,7 @@ public struct HistoryRootView: View {
         )
     }
 
-    private func paceProgressBar(label: String, fraction: Double, color: Color) -> some View {
+    private func paceProgressBar(label: String, fraction: Double, percent: Int, color: Color) -> some View {
         HStack(spacing: 10) {
             Text(label)
                 .font(.system(size: 11))
@@ -498,11 +502,14 @@ public struct HistoryRootView: View {
                     Capsule()
                         .fill(color)
                         .frame(width: max(0, proxy.size.width * CGFloat(min(1.0, max(0.0, fraction)))))
+                    // The track alone is 1.1:1 on the card; its edge carries
+                    // the bar's extent, as on every usage bar.
+                    Capsule().strokeBorder(GlanceColors.trackEdge, lineWidth: 0.75)
                 }
             }
             .frame(height: 6)
 
-            Text("\(Int(round(fraction * 100)))%")
+            Text("\(percent)%")
                 .font(.system(size: 11, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(Theme.onSurface)
