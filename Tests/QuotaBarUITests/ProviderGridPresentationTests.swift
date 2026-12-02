@@ -25,7 +25,7 @@ struct ProviderGridPresentationTests {
         // missing without Claude's `five_hour: null`, so it is a lost reading
         // and brings nothing. Account 1's spent week counts at zero, Account
         // 2's full 5H window and Secondary's zero.
-        #expect(claude.summary(for: .fiveHour) == .average(remaining: (0 + 0 + 1) / 3, reported: 3, count: 4))
+        #expect(claude.summary(for: .fiveHour) == .average(remaining: (0.0 + 0 + 1) / 3, reported: 3, count: 4))
         #expect(claude.pools[0].windows[.fiveHour] == nil)
         #expect(claude.standInCount(for: .fiveHour) == 0)
         #expect(claude.summary(for: .monthly) == nil)
