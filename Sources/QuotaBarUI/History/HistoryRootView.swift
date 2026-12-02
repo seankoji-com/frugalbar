@@ -466,7 +466,7 @@ public struct HistoryRootView: View {
                 paceProgressBar(
                     label: "Allowance left",
                     fraction: 1 - pace.consumedFraction,
-                    color: paceBadgeColor(pace.status)
+                    color: Self.paceFillColor(pace.status)
                 )
                 paceProgressBar(
                     label: "Window left",
@@ -513,6 +513,16 @@ public struct HistoryRootView: View {
     private func paceBadgeColor(_ status: HistoryPresentation.PaceStatus) -> Color {
         switch status {
         case .aheadOfPace: Theme.tertiary
+        case .onPace: Theme.primary
+        case .underPace: Theme.healthy
+        }
+    }
+
+    /// The allowance bar's fill. Amber is two tokens in light mode: the
+    /// badge's text amber read as brown on this bar (light render, 2 Dec 2026).
+    nonisolated static func paceFillColor(_ status: HistoryPresentation.PaceStatus) -> Color {
+        switch status {
+        case .aheadOfPace: Theme.cautionFill
         case .onPace: Theme.primary
         case .underPace: Theme.healthy
         }

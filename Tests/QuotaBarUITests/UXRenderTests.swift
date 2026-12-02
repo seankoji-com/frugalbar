@@ -321,6 +321,150 @@ struct UXRenderTests {
         }
     }
 
+    /// The inspector, History and the Tokens layout in both appearances: the
+    /// app follows the system (owner, 2 Dec 2026), and until these only the
+    /// popover grid had a light render. Each surface is saved as `<name>` and
+    /// `<name>-light`.
+    @Test func renderLightModeSurfaces() async throws {
+        let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]!)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // Relative to the clock: the Events tab reads its range from it.
+        // Nothing here asserts a duration.
+        let now = Date()
+
+        func bar(_ label: String, _ used: Double?, length: TimeInterval, resetsIn: TimeInterval,
+                 isBlocked: Bool = false) -> DualBarMetrics {
+            let reset = now.addingTimeInterval(resetsIn)
+            return DualBarMetrics(
+                primaryFraction: used,
+                expectedPaceFraction: DualBarMetrics.proRataPace(resetsAt: reset, windowLength: length, now: now),
+                label: label, isBlocked: isBlocked,
+                usedText: used.map { "\(Int($0 * 100))% used" }, resetText: nil,
+                resetsAt: reset, windowLength: length)
+        }
+        func snapshot(_ id: String, _ vendor: VendorIdentifier, _ name: String,
+                      status: ProviderStatus = .measured(.none), bars: [DualBarMetrics]) -> QuotaSnapshot {
+            var s = QuotaSnapshot(
+                id: id, vendorId: vendor, displayName: name, category: .aiSubscriptions,
+                metric: .percentage(usedFraction: bars.first?.primaryFraction ?? 0, displayDetails: nil),
+                status: status, resetsAt: bars.first?.resetsAt, lastUpdated: now.addingTimeInterval(-90),
+                auxiliaryInfo: nil,
+                row1: bars.count > 0 ? bars[0] : nil, row2: bars.count > 1 ? bars[1] : nil)
+            s.planName = "Review fixture"
+            s.cliSource = "Review fixture"
+            return s
+        }
+
+        // Claude's week is ahead of an even pace (62% used, 54% elapsed), so
+        // the inspector draws its amber fill and pace tick.
+        let claude = snapshot("claude", .claude, "Claude", bars: [
+            bar("WK", 0.62, length: 7 * 86_400, resetsIn: 3.2 * 86_400),
+            bar("5H", 0.18, length: 5 * 3600, resetsIn: 2.5 * 3600),
+        ])
+        // A window the vendor blocked part-way: striped to its 40% share.
+        let blocked = snapshot("opencode.render-light", .opencode, "Go Alpha", status: .measured(.critical), bars: [
+            bar("WK", 0.4, length: 7 * 86_400, resetsIn: 1 * 86_400, isBlocked: true),
+            bar("MO", 0.88, length: 30 * 86_400, resetsIn: 2 * 86_400),
+        ])
+
+        let history = QuotaHistoryStore(
+            databaseURL: directory.appendingPathComponent("light-fixture-\(UUID().uuidString).sqlite"))
+        for step in stride(from: 86_400.0, through: 1800, by: -1800) {
+            let t = 1 - step / 86_400
+            var polled = claude
+            polled.row1 = DualBarMetrics(primaryFraction: 0.30 + 0.32 * t, label: "WK",
+                                         resetsAt: claude.row1?.resetsAt, windowLength: 7 * 86_400)
+            polled.row2 = DualBarMetrics(primaryFraction: step.truncatingRemainder(dividingBy: 18_000) / 18_000 * 0.6,
+                                         label: "5H", windowLength: 5 * 3600)
+            try await history.record([polled], now: now.addingTimeInterval(-step))
+        }
+        let events: [AIEvent] = [
+            (AIEventKind.usageReset, "5-hour window reset", -9_000.0),
+            (.vendorReset, "Anthropic reset every account's weekly limit", -40_000),
+            (.resetCreditGranted, "Reset credit granted", -60_000),
+            (.usageRestored, "Usage restored before the published reset", -20_000),
+            (.outageStarted, "Elevated errors on the API", -30_000),
+            (.outageResolved, "Elevated errors on the API", -26_000),
+            (.newModel, "claude-fable-5-2 is available on this account", -50_000),
+        ].map { kind, title, offset in
+            AIEvent(id: AIEvent.makeID(kind: kind, vendorId: .claude, components: ["light-render", title]),
+                    kind: kind, vendorId: .claude, title: title, detail: nil,
+                    occurredAt: now.addingTimeInterval(offset), observedAt: now.addingTimeInterval(offset),
+                    source: .quotaPoll)
+        }
+        _ = try await history.recordEvents(events)
+        let readings = try await history.fetchReadings(vendor: .claude)
+        let segments = HistoryPresentation.segments(from: HistoryPresentation.consumptionReadings(readings))
+        let markers = EventsPresentation.markerEvents(events, vendor: .claude, range: .last24Hours, now: now)
+        #expect(markers.count == 4)
+        let subjects = HistoryOverviewPresentation.subjects(
+            order: [.claude], hidden: [], workspaces: [], claudeAccounts: [])
+
+        // Several providers stacked across a day, so every layer's colour and
+        // the total line are drawn over each other. Bucket starts sit on the
+        // store's grid (`anchor + k * bucket`), as `fetchTokenUsage` returns
+        // them: a start off that grid matches no plotted bucket (#243).
+        let window = TokenUsagePresentation.window(range: .last24Hours, now: now)
+        let bucket = TokenUsagePresentation.bucketSeconds(for: .last24Hours)
+        let firstIndex = Int(window.since.timeIntervalSince(window.anchor)) / bucket
+        var buckets: [QuotaHistoryStore.TokenBucket] = []
+        for i in 0..<(86_400 / bucket) {
+            let start = window.anchor.addingTimeInterval(Double((firstIndex + i) * bucket))
+            guard start < now else { break }
+            let wave = 1 + sin(Double(i) / 3)
+            buckets.append(.init(source: "claude_code", start: start, tokens: Int(40_000 * wave) + 8_000, records: 4))
+            buckets.append(.init(source: "codex", start: start, tokens: Int(25_000 * (2 - wave)) + 5_000, records: 3))
+            if i % 2 == 0 {
+                buckets.append(.init(source: "opencode", start: start, tokens: 12_000 + i * 400, records: 2))
+            }
+        }
+        let tokenChart = TokenUsagePresentation.chart(
+            usage: .init(buckets: buckets, uncountedRecords: [:]),
+            filters: WidgetFilters(layout: .tokens), hidden: [],
+            configured: [.claude, .openai, .opencode, .gemini], ingestion: .complete, now: now)
+        #expect(tokenChart.layers.map(\.vendorId) == [.claude, .openai, .opencode])
+        // The plot draws an area, not only a legend total.
+        let plottedPeak = tokenChart.peak
+        #expect(plottedPeak > 100_000)
+
+        for light in [false, true] {
+            let suffix = light ? "-light" : ""
+            // MARK: Inspector
+            var inspector = MetricDetailModalView(
+                snapshot: claude, readingsLoader: { [readings] _, _ in readings },
+                eventsLoader: { _, _, _, _, _ in events }, onClose: {})
+            inspector.maxBody = 1_400
+            try await save(inspector.frame(width: 384, height: 1_400).background(Theme.surface),
+                           name: "light-inspector-ahead\(suffix)", directory: directory, light: light)
+            var blockedInspector = MetricDetailModalView(
+                snapshot: blocked, readingsLoader: { _, _ in [] }, eventsLoader: { _, _, _, _, _ in [] }, onClose: {})
+            blockedInspector.maxBody = 1_000
+            try await save(blockedInspector.frame(width: 384, height: 900).background(Theme.surface),
+                           name: "light-inspector-blocked\(suffix)", directory: directory, light: light)
+
+            // MARK: History
+            try await save(
+                HistoryRootView(liveStore: history, sampleStore: history,
+                                subjectSource: { (subjects, []) }, clock: { now }, sampleMode: .explicit(false))
+                    .frame(width: 880, height: 760),
+                name: "light-history-timeline\(suffix)", directory: directory, light: light)
+            try await save(
+                HistoryRootView(liveStore: history, sampleStore: history, initialTab: .events,
+                                subjectSource: { (subjects, []) }, clock: { now }, sampleMode: .explicit(false))
+                    .frame(width: 880, height: 760),
+                name: "light-history-events\(suffix)", directory: directory, light: light)
+            try await save(
+                QuotaTimelineChart(segments: segments, timeRange: .last24Hours, markers: markers)
+                    .padding(14).frame(width: 760, height: 300).background(Theme.card),
+                name: "light-history-chart-markers\(suffix)", directory: directory, light: light)
+
+            // MARK: Tokens
+            try await save(TokenUsageChartView(chart: tokenChart, range: .last24Hours).padding(14)
+                .frame(width: 360, height: 260).background(Theme.surface),
+                name: "light-tokens-stacked\(suffix)", directory: directory, light: light)
+        }
+    }
+
     @Test func renderAntigravityPools() async throws {
         let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]!)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
