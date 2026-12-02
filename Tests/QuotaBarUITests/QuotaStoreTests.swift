@@ -92,6 +92,17 @@ private struct StubProvider: QuotaProvider {
 @Suite("QuotaStore")
 @MainActor
 struct QuotaStoreTests {
+    @Test func resetNewsDistinguishesQuietHistoryFromAFailedRead() async {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let quietRead = now.addingTimeInterval(-5)
+        let store = QuotaStore(resetNewsLoader: { $0 == quietRead ? [] : nil })
+        #expect(store.resetNews == .loading)
+        await store.reloadRecentEvents(now: quietRead)
+        #expect(store.resetNews == .loaded([]))
+        await store.reloadRecentEvents(now: now)
+        #expect(store.resetNews == .readFailed)
+    }
+
 
     /// Per-provider timeout for tests that hold a poll open on a `FirstPollGate`.
     private static let gatedPollTimeout: TimeInterval = 300

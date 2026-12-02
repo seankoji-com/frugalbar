@@ -128,14 +128,13 @@ struct ResetTrackerWatcherTests {
         #expect(grok.events.filter { $0.vendorId == .grok }.map(\.title) == ["Grok reset for Grok Bot users"])
     }
 
-    @Test("a tracker dated ahead of the clock is clamped to now")
-    func futureClamped() {
+    @Test("a tracker dated ahead of the clock is excluded until its reset lands")
+    func futureResetWaits() {
         let reset = LandedReset(postId: "9", vendorId: .claude, landedAt: now.addingTimeInterval(3600),
                                 isBanked: false, scope: nil, note: nil, url: nil, usableUntil: nil)
-        let event = ResetTrackerWatcher.event(for: reset, tracker: claudeTracker, now: now)
-        #expect(event.occurredAt == now)
-        #expect(event.title == "Claude reset")
-        #expect(event.detail == nil)
+        #expect(ResetTrackerWatcher.event(for: reset, tracker: claudeTracker, now: now) == nil)
+        let arrived = ResetTrackerWatcher.event(for: reset, tracker: claudeTracker, now: now.addingTimeInterval(3601))
+        #expect(arrived?.occurredAt == reset.landedAt)
     }
 
     @Test("the live fetch is stubbed and treats an error status as no data")

@@ -102,6 +102,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return nil
                 }
             },
+            resetNewsLoader: { now in
+                do {
+                    return try await hStore.fetchResetNews(now: now)
+                } catch {
+                    NSLog("frugalbar: failed to read reset news: \(error)")
+                    return nil
+                }
+            },
             tokenUsageLoader: { since, until, bucketSeconds, anchor in
                 do {
                     return try await hStore.fetchTokenUsage(

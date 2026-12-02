@@ -284,6 +284,9 @@ public struct PopoverRootView: View {
                     }
                 }
             }
+            if let resetNews = store.resetNews {
+                ResetNewsSection(state: resetNews, now: now)
+            }
 
             // Developer limits are not coding pools: they never enter the
             // glance, and appear only while one is in danger of running out.

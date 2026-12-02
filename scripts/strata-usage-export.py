@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Install or run the per-user LiteLLM Strata usage exporter on macOS."""
+
+import argparse
+import fcntl
+import json
+import os
+import plistlib
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+LABEL = "com.seankoji.frugalbar.strata-usage"
+SQL_NAME = "strata-usage.sql"
+MAX_REPORT_BYTES = 16_384
+SSH_TARGETS = (("nas", "/usr/local/bin/docker"), ("mint", "docker"))
+SERVING_DEPLOYMENTS = {
+    "local-flash-next": "local-flash-next",
+    "review-flash": "strata-review-flash",
+    "review-free": "strata-review-free",
+}
+
+
+def positive_count(value):
+    return type(value) is int and 0 < value <= 2**63 - 1
+
+
+def usable_report(raw, now):
+    """Check the app's report contract before replacing a usable export."""
+    if not raw or len(raw) > MAX_REPORT_BYTES:
+        return False
+    try:
+        report = json.loads(raw)
+        if type(report["version"]) is not int or report["version"] != 1:
+            return False
+        start, end, generated = (
+            datetime.strptime(report[key], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            for key in ("windowStart", "windowEnd", "generatedAt")
+        )
+        routes = report["routes"]
+        if not start < end <= generated <= now or not isinstance(routes, list):
+            return False
+        seen = set()
+        for row in routes:
+            route = row["requested"]
+            if route in seen or SERVING_DEPLOYMENTS[route] != row["servedBy"]:
+                return False
+            seen.add(route)
+            if not positive_count(row["requests"]):
+                return False
+            for name in ("inputTokens", "outputTokens"):
+                value = row[name]
+                if value is not None and not positive_count(value):
+                    return False
+        return True
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def fetch(sql):
+    failures = []
+    for host, docker in SSH_TARGETS:
+        command = [
+            "/usr/bin/ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+            "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", host,
+            f"sudo -n {docker} exec -i litellm-postgres psql "
+            "-XqAt -v ON_ERROR_STOP=1 -U litellm -d litellm",
+        ]
+        try:
+            with tempfile.TemporaryFile() as response:
+                run = subprocess.run(
+                    command, input=sql, stdout=response, stderr=subprocess.DEVNULL,
+                    timeout=75, check=False,
+                )
+                response.seek(0)
+                raw = response.read(MAX_REPORT_BYTES + 1)
+        except subprocess.TimeoutExpired:
+            failures.append(f"{host}: timed out")
+            continue
+        if run.returncode:
+            failures.append(f"{host}: command exited {run.returncode}")
+        elif usable_report(raw, datetime.now(timezone.utc)):
+            return raw
+        else:
+            failures.append(f"{host}: standby or invalid report")
+    raise RuntimeError("No usable Strata export. " + "; ".join(failures))
+
+
+def atomic_write(path, contents):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as file:
+        staging = Path(file.name)
+        try:
+            file.write(contents)
+            file.flush()
+            os.fsync(file.fileno())
+            file.close()
+            staging.replace(path)
+        finally:
+            staging.unlink(missing_ok=True)
+
+
+def refresh(root, sql_path):
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / ".strata-usage.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        report = fetch(sql_path.read_bytes())
+        atomic_write(root / "strata-usage.json", report)
+
+
+def install(home, root, source):
+    support = root / "strata-export"
+    runner = support / source.name
+    atomic_write(support / SQL_NAME, source.with_name(SQL_NAME).read_bytes())
+    atomic_write(runner, source.read_bytes())
+    job = {
+        "Label": LABEL,
+        "ProgramArguments": [sys.executable, str(runner)],
+        "RunAtLoad": True,
+        "StartInterval": 3600,
+        "StandardErrorPath": str(support / "last-errors.log"),
+    }
+    path = home / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+    domain = f"gui/{os.getuid()}"
+    service = f"{domain}/{LABEL}"
+    loaded = subprocess.run(
+        ["/bin/launchctl", "print", service], stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, check=False,
+    )
+    if loaded.returncode == 0:
+        subprocess.run(["/bin/launchctl", "bootout", service], check=True)
+    atomic_write(path, plistlib.dumps(job))
+    subprocess.run(["/bin/launchctl", "bootstrap", domain, str(path)], check=True)
+    print(f"Installed {LABEL}. The first hourly export starts now.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--install", action="store_true", help="Install or update the hourly LaunchAgent")
+    args = parser.parse_args()
+    home = Path.home()
+    root = home / "Library" / "Application Support" / "FrugalBar"
+    source = Path(__file__).resolve()
+    try:
+        if args.install:
+            install(home, root, source)
+        else:
+            refresh(root, source.with_name(SQL_NAME))
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+        print(f"Strata usage export: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

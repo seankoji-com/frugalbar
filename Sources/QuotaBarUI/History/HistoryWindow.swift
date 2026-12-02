@@ -67,7 +67,8 @@ public enum HistoryWindow {
         }
 
         let rootView = HistoryRootView(initialTab: tab, tabRequest: tabRequest,
-                                       activityStatus: activityStatusLoader)
+                                       activityStatus: activityStatusLoader,
+                                       strataUsageURL: QuotaHistoryStore.databaseURL(filename: "strata-usage.json"))
         let hosting = NSHostingController(rootView: rootView)
         let created = NSWindow(contentViewController: hosting)
         created.title = "FrugalBar — History & Attribution"

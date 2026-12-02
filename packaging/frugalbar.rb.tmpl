@@ -9,6 +9,12 @@ class Frugalbar < Formula
 
   def install
     bin.install "frugalbar"
+    libexec.install "strata-usage-export.py", "strata-usage.sql"
+    (bin/"frugalbar-strata-usage").write <<~SH
+      #!/bin/sh
+      exec /usr/bin/python3 "#{libexec}/strata-usage-export.py" "$@"
+    SH
+    chmod 0755, bin/"frugalbar-strata-usage"
   end
 
   service do
@@ -19,5 +25,6 @@ class Frugalbar < Formula
 
   test do
     system bin/"frugalbar", "--help"
+    system bin/"frugalbar-strata-usage", "--help"
   end
 end

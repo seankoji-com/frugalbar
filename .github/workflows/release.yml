@@ -84,6 +84,9 @@ jobs:
       - name: Run tests
         run: scripts/run-swift-tests.sh
 
+      - name: Verify the Strata exporter offline
+        run: /usr/bin/python3 scripts/test_strata_usage_export.py
+
       # Sync to phone & watch signs in as FrugalBar's Google Desktop OAuth
       # client. Its values are never committed: they come from Actions secrets
       # and are stamped into the source here, after the tests (which run on the
@@ -120,7 +123,9 @@ jobs:
           swift build -c release --arch arm64 -Xswiftc -warnings-as-errors
           mkdir -p bin
           cp .build/arm64-apple-macosx/release/QuotaBar bin/frugalbar
-          tar -czvf frugalbar-${{ steps.semver.outputs.tag }}-arm64.tar.gz -C bin frugalbar
+          cp scripts/strata-usage-export.py scripts/strata-usage.sql bin/
+          tar -czvf frugalbar-${{ steps.semver.outputs.tag }}-arm64.tar.gz -C bin \
+            frugalbar strata-usage-export.py strata-usage.sql
           shasum -a 256 frugalbar-${{ steps.semver.outputs.tag }}-arm64.tar.gz > frugalbar-${{ steps.semver.outputs.tag }}-arm64.tar.gz.sha256
 
       - name: Verify frugalbar binary runs

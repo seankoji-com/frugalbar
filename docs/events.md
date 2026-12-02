@@ -78,6 +78,8 @@ Command Code has no model list (its CLI decides access from a table compiled int
 
 Every candidate goes through one call, `QuotaHistoryStore.recordEvents`, which inserts each `id` once and returns only the newly inserted events. Notifications are driven by that return value and nothing else, so a restart, a repeated poll or a source that re-serves history cannot post twice. That is also why the status pages and trackers need no checkpoint: re-reading their whole history every poll is harmless.
 
+An older version could store a future tracker date as the time of the poll. Reset News holds those rows back until the same tracker supplies a landed date before the poll. FrugalBar corrects the existing History entry and keeps its event ID, so the repair sends no new alert.
+
 | Kind | Id components (`AIEvent.makeID`: kind, vendor, then these) |
 |---|---|
 | Usage reset | window label, new reset time (epoch s) |
@@ -105,6 +107,7 @@ A `.app` posts banners through `UNUserNotificationCenter`, so macOS draws them a
 
 | Place | What you see |
 |---|---|
+| Popover Reset News | The three newest bonus resets, usage restores, or reset-credit grants from the last seven days. Each row names its source and shows its local time. **See all** opens History → Events. A failed history read gets its own message. |
 | Popover footer | A bell button reading "3 recent" (or "Events" when there are none) that opens History → Events. It counts the surfaced events; it lists none. |
 | History → Events tab | Every listed event grouped by day. Filters: vendor, time range (24 Hours / 7 Days / 30 Days / All Time, default 7 Days), and kind chips for the kinds above (all on). Each row has a detail line and a link to the post, incident or vendor page (http/https only). Sample mode shows a note: the fixture records no events. A read failure shows an error card, never an empty list. |
 | History → timeline | Dashed vertical markers for Usage reset, Usage restored, Reset credit and Vendor reset on the vendor you are viewing. Outages and models say nothing about the allowance the chart plots, so they are never markers. |
