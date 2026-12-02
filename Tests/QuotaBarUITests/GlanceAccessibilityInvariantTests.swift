@@ -217,12 +217,22 @@ struct GlanceAccessibilityInvariantTests {
             ("pace marker on healthy fill", tickEdge(on: resolve(Theme.healthy)), resolve(Theme.healthy)),
             ("pace marker on caution fill", tickEdge(on: resolve(Theme.cautionFill)), resolve(Theme.cautionFill)),
             ("pace marker on error fill", tickEdge(on: resolve(Theme.error)), resolve(Theme.error)),
-            // A spent track's stripes against their own wash, and against the
-            // row (hovered included), which carries the bar's shape.
-            ("spent stripes on spent wash (card)", resolve(Theme.errorBold),
-             resolve(Theme.errorBold.opacity(SpentTrack.baseOpacity)).over(card)),
-            ("spent stripes on spent wash (row hover)", resolve(Theme.errorBold),
-             resolve(Theme.errorBold.opacity(SpentTrack.baseOpacity)).over(resolve(Theme.rowHover).over(card))),
+            // A spent track's stripes against their own wash, which sits on an
+            // opaque `Theme.surface` base whatever the row behind it is.
+            ("spent stripes on spent wash", resolve(Theme.errorBold),
+             resolve(Theme.errorBold.opacity(SpentTrack.baseOpacity)).over(surface)),
+            // The stripes against every row a spent bar sits on carry the
+            // bar's shape: a row, a hovered row, an open group's card and its
+            // header (resting and hovered), as the views draw them.
+            ("spent stripes on card", resolve(Theme.errorBold), card),
+            ("spent stripes on hovered row", resolve(Theme.errorBold), resolve(Theme.rowHover).over(card)),
+            ("spent stripes on open group card", resolve(Theme.errorBold), resolve(Theme.surfaceContainerHigh)),
+            ("spent stripes on hovered open group row", resolve(Theme.errorBold),
+             resolve(Theme.rowHover).over(resolve(Theme.surfaceContainerHigh))),
+            ("spent stripes on open group header", resolve(Theme.errorBold),
+             resolve(Theme.onSurface.opacity(ProviderGridView.openHeaderTint)).over(resolve(Theme.surfaceContainerHigh))),
+            ("spent stripes on hovered open group header", resolve(Theme.errorBold),
+             resolve(Theme.onSurface.opacity(ProviderGridView.openHeaderHoverTint)).over(resolve(Theme.surfaceContainerHigh))),
             // A track's extent: its hairline edge against the row and hover.
             ("usage track edge on card", resolve(Theme.outline.opacity(GlanceColors.trackEdgeOpacity)).over(card), card),
             ("usage track edge on hovered row",

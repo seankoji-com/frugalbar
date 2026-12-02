@@ -71,9 +71,9 @@ struct ProviderGridPresentation {
         /// only: a spent 5H window resets within the hour and leaves the week
         /// and the month alone.
         ///
-        /// A pool with no window of its own in `column` brings its next longer
-        /// window's figure instead (owner, 2 Dec 2026): a pool with no 5H cap
-        /// can still take a five-hour job, up to what its week has left.
+        /// A pool the vendor says has no window in `column` brings its next
+        /// longer window's figure instead (owner, 2 Dec 2026): a pool with no
+        /// 5H cap can still take a five-hour job, up to what its week has left.
         /// Leaving it out averaged the 5H column over only the spent pools and
         /// drew a group with a usable account as 100% used. The substitute is
         /// that window's measured figure, never an invented one, and only the
@@ -90,21 +90,26 @@ struct ProviderGridPresentation {
                 guard !window.bar.isBlocked else { return nil }
                 return window.isSpent || longerSpent ? 0 : window.remaining
             }
-            guard confirmsNoWindow(in: column),
-                  let next = windows.filter({ $0.key.rawValue > column.rawValue })
+            guard let next = windows.filter({ $0.key.rawValue > column.rawValue })
                 .min(by: { $0.key.rawValue < $1.key.rawValue })?.value else { return nil }
-            return longerSpent ? 0 : next.remaining
+            // A spent longer window is measured, and it empties every shorter
+            // one whether or not that one was read.
+            if longerSpent { return 0 }
+            guard confirmsNoWindow(in: column) else { return nil }
+            return next.remaining
         }
 
-        /// Whether a missing window means the pool has none, rather than that
-        /// its reading was lost. Claude publishes `five_hour: null` for a
-        /// window not yet started and the decoder keeps that apart from an
-        /// omitted or malformed one (`claudeFiveHourInactive`); only the former
-        /// may stand in (review of 2 Dec 2026). Other vendors publish the
-        /// windows they meter, so an absent column is one they do not meter.
+        /// Whether the vendor said this pool has no window in `column`, rather
+        /// than its reading being lost. Only then may a longer window's
+        /// headroom stand in (review of 2 Dec 2026): an absent column is
+        /// otherwise indistinguishable from one the decoder dropped (OpenCode
+        /// Go omits a rolling window that carries no percentage), and drawing
+        /// the week's headroom for it would be a synthesised figure. Claude
+        /// publishes `five_hour: null` for a window not yet started, and the
+        /// decoder keeps that apart from an omitted or malformed one
+        /// (`claudeFiveHourInactive`); no other vendor states an absence yet.
         private func confirmsNoWindow(in column: WindowColumn) -> Bool {
-            guard snapshot.vendorId == .claude, column == .fiveHour else { return true }
-            return snapshot.claudeFiveHourInactive
+            snapshot.vendorId == .claude && column == .fiveHour && snapshot.claudeFiveHourInactive
         }
 
         /// This pool brings its longer window's headroom to `column`. A pool

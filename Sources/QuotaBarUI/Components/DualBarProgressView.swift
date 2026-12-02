@@ -127,8 +127,10 @@ public struct DualBarProgressView: View {
         } else if let consumed = consumedPct, consumed > 0 {
             // A sliver stays visible at very low values so a small figure
             // reads as "a little used" rather than "not drawn".
+            // The ahead-of-pace amber is a text tone; the bar takes the fill
+            // amber, as the popover's bars do (`Theme.cautionFill`).
             Rectangle()
-                .fill(labelColor)
+                .fill(labelColor == Self.aheadOfPace ? Theme.cautionFill : labelColor)
                 .frame(width: max(3, consumed * w), height: Self.barHeight)
                 .animation(.easeOut(duration: 0.35), value: consumed)
         }

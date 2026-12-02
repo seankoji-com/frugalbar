@@ -87,6 +87,10 @@ struct ProviderGridView: View {
     }
 
     static let cardInset: CGFloat = 6
+    /// The open group header's tint, resting and hovered. Hovered stays at 7%:
+    /// at 8.5% a spent bar's stripes fell to 2.94:1 against it in dark mode.
+    static let openHeaderTint = 0.05
+    static let openHeaderHoverTint = 0.07
     /// 3:1 against the card in both appearances, so the group reads as one.
     static let cardEdge = Theme.outline.opacity(0.75)
     static let railWidth: CGFloat = 2.5
@@ -133,6 +137,9 @@ struct ProviderGridView: View {
                     spent: group.allSpent, reset: presentation.countdown(group.nextReturn), size: 23,
                     staleBadgeCount: staleCount
                 )
+                // Inside the open card the header steps in as its accounts do,
+                // so its avatar and countdown tag clear the rail and the edge.
+                .padding(.leading, inset > 0 ? 4 : 0)
                 .accessibilityHidden(true)
             } figures: {
                 if group.pools.count == 1, let pool = group.pools.first,
@@ -188,7 +195,7 @@ struct ProviderGridView: View {
             .background(alignment: .leading) { rail(group.health, inCard: inset > 0) }
             .background(
                 isExpanded
-                    ? Theme.onSurface.opacity(isHovered ? 0.085 : 0.05)
+                    ? Theme.onSurface.opacity(isHovered ? Self.openHeaderHoverTint : Self.openHeaderTint)
                     : (isHovered ? Theme.rowHover : Color.clear)
             )
             .contentShape(Rectangle())

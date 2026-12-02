@@ -79,7 +79,11 @@ struct UsageBar: View {
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Theme.surfaceContainerHighest)
-                    SpentTrack().frame(width: max(height, proxy.size.width * share))
+                    // Nothing used draws nothing: a sliver at 0% would claim
+                    // a share the vendor did not report.
+                    if share > 0 {
+                        SpentTrack().frame(width: max(height, proxy.size.width * share))
+                    }
                     Capsule().strokeBorder(GlanceColors.trackEdge, lineWidth: 0.75)
                 }
             }
@@ -139,12 +143,17 @@ struct UsageBar: View {
 /// wash. The stripes are the state's pattern, so they must stand off their own
 /// base: on a 60% wash they measured 1.8:1; on this 22% wash they clear 3:1,
 /// and the stripes against the row clear it too, so the bar keeps its shape.
+/// The wash sits on an opaque `Theme.surface` base: over the lighter grounds of
+/// an open group's card and its header a see-through wash lifted the base and
+/// the stripes fell to 2.6:1 (review of 2 Dec 2026). With the base, the
+/// pattern's contrast no longer depends on what is behind the bar.
 struct SpentTrack: View {
     static let baseOpacity = 0.22
 
     var body: some View {
         Capsule()
-            .fill(Theme.errorBold.opacity(Self.baseOpacity))
+            .fill(Theme.surface)
+            .overlay(Capsule().fill(Theme.errorBold.opacity(Self.baseOpacity)))
             .overlay(ExhaustionStripes().fill(Theme.errorBold).clipShape(Capsule()))
     }
 }

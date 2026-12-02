@@ -159,8 +159,11 @@ struct ProviderGridPresentationTests {
         #expect(UsageBar.stripedShare(window(0.4, blocked: false)) == nil)
     }
 
-    @Test("a pool with no window in a column brings its next longer window, never a window nobody published")
+    @Test("only a window the vendor says is absent borrows a longer one; a spent longer window zeroes any missing one")
     func longerWindowStandsIn() throws {
+        // OpenCode Go drops a rolling window that carries no percentage, so a
+        // missing 5H here may be a lost reading: it borrows nothing (review
+        // of 2 Dec 2026), and the group's 5H is the one pool that read it.
         let monthOnly = Fixtures.snapshot("opencode:month", .opencode, "Month", [
             Fixtures.bar("MO", 0.2, resetsInHours: 400, windowHours: 720),
         ])
@@ -170,22 +173,30 @@ struct ProviderGridPresentationTests {
         ])
         let group = try #require(presentation([monthOnly, weekly]).groups.first)
         let month = try #require(group.pools.first)
-        // The nearest longer window, not the longest: WK stands in for 5H when
-        // both exist, and MO stands in for both when it is the only one.
-        #expect(month.headroom(for: .fiveHour) == 0.8)
-        #expect(month.headroom(for: .weekly) == 0.8)
-        #expect(group.summary(for: .fiveHour) == .average(remaining: (0.8 + 0.5) / 2, reported: 2, count: 2))
-        #expect(group.summary(for: .weekly) == .average(remaining: (0.8 + 0.4) / 2, reported: 2, count: 2))
-        #expect(group.coverage(for: .fiveHour) == [true, true])
+        #expect(month.headroom(for: .fiveHour) == nil)
+        #expect(month.headroom(for: .weekly) == nil)
+        #expect(group.summary(for: .fiveHour) == .average(remaining: 0.5, reported: 1, count: 2))
+        #expect(group.coverage(for: .fiveHour) == [false, true])
+        #expect(group.standInCount(for: .fiveHour) == 0)
         // No pool publishes a shorter stand-in for a longer window.
         #expect(group.pools[1].headroom(for: .monthly) == nil)
 
-        let both = Fixtures.snapshot("opencode:both", .opencode, "Both", [
-            Fixtures.bar("WK", 0.1, resetsInHours: 100, windowHours: 168),
-            Fixtures.bar("MO", 0.7, resetsInHours: 400, windowHours: 720),
+        // A spent month is measured and empties every shorter column, read or not.
+        let spentMonth = Fixtures.snapshot("opencode:spent", .opencode, "Spent", [
+            Fixtures.bar("MO", 1, resetsInHours: 400, windowHours: 720),
         ])
-        let nearest = ProviderGridPresentation.Pool(snapshot: both, group: .deepseek, now: now)
+        let spent = ProviderGridPresentation.Pool(snapshot: spentMonth, group: .deepseek, now: now)
+        #expect(spent.headroom(for: .fiveHour) == 0)
+        #expect(spent.headroom(for: .weekly) == 0)
+        #expect(!spent.standsIn(for: .fiveHour))
+
+        // Claude's `five_hour: null` is the vendor saying the window is
+        // absent, so the nearest longer window stands in: its week.
+        var inactive = Fixtures.claude(Fixtures.primary, [Fixtures.bar("WK", 0.1, resetsInHours: 100, windowHours: 168)])
+        inactive.claudeFiveHourInactive = true
+        let nearest = ProviderGridPresentation.Pool(snapshot: inactive, group: .claude, now: now)
         #expect(nearest.headroom(for: .fiveHour) == 0.9)
+        #expect(nearest.standsIn(for: .fiveHour))
 
         // A column no pool publishes stays blank, stand-ins or not.
         let weeksOnly = try #require(presentation([

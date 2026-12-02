@@ -696,21 +696,28 @@ comfortable because the pools that could serve them are dead; a spent 5H
 window leaves the week and month alone, since it resets within the hour
 (`Pool.headroom(for:)`). The count still includes those pools, at zero, and
 the spoken label says how many of them are spent. A blocked window's own
-figure is still not averaged at all. A pool with no window in a column brings
-its nearest longer window's figure to that column's average (owner, 2 Dec
-2026): a Claude account with no 5H window can take a five-hour job up to what
-its week has left. Leaving it out averaged the 5H column over only the spent
-pools and drew a group with a usable account as 100% used beside a green dot.
-Only the average reads the stand-in; the pool's own row still draws nothing in
-a column it does not publish, and a column no pool publishes stays blank. A
-missing window stands in only when the pool has none: Claude's 5H qualifies
-only with `claudeFiveHourInactive` (the vendor's `five_hour: null`), because an
-omitted or malformed 5H is a lost reading, and a lost reading drawn as the
-week's headroom is a synthesised figure. The spoken label says how many pools
+figure is still not averaged at all. A pool the vendor says has no window in a
+column brings its nearest longer window's figure to that column's average
+(owner, 2 Dec 2026): a Claude account with no 5H window can take a five-hour
+job up to what its week has left. Leaving it out averaged the 5H column over
+only the spent pools and drew a group with a usable account as 100% used
+beside a green dot. Only the average reads the stand-in; the pool's own row
+still draws nothing in a column it does not publish, and a column no pool
+publishes stays blank. The vendor must *state* the absence
+(`Pool.confirmsNoWindow`): today only Claude does, with `five_hour: null`
+(`claudeFiveHourInactive`). Any other missing window may be a lost reading —
+OpenCode Go's decoder drops a rolling window that carries no percentage, and
+Claude's own decoder drops a malformed one — and drawing the week's headroom
+for a lost reading is a synthesised figure, so it brings nothing. The owner
+asked for the stand-in in every group; it applies to any vendor that comes to
+state an absence. A spent longer window still zeroes every shorter column
+whether or not that column was read, because the spent window is measured. The spoken label says how many pools
 count a longer window, and names pools zeroed by a vendor block apart from
 spent ones (`Group.averageDetail`). A spent window draws `SpentTrack` stripes
 wherever `UsageBar` or `DualBarProgressView` draws it — a group average, an
-inspector window — never a solid red fill (owner, 2 Dec 2026). A window the
+inspector window — never a solid red fill (owner, 2 Dec 2026). The track's wash
+sits on an opaque `Theme.surface` base, so its stripes keep 3:1 on every row
+they sit on; a see-through wash over an open group's lighter card fell to 2.6:1. A window the
 vendor blocked part-way stripes only its measured share
 (`UsageBar.stripedShare`), so the bar agrees with its "40% used" caption. A
 row's rail asks freshness first: a spent window whose reset has passed is
