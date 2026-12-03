@@ -37,6 +37,8 @@ struct StrataUsageChart: View {
     @State private var hoveredBucket: Int?
 
     private let plotHeight: CGFloat = 57
+    private let axisHeight: CGFloat = 12
+    private let axisSpacing: CGFloat = 3
     private let peakWidth: CGFloat = 59
     private let timeStyle = Date.FormatStyle(date: .omitted, time: .shortened)
 
@@ -44,28 +46,32 @@ struct StrataUsageChart: View {
         let values = chart.buckets.map(metric.value(in:))
         if let peak = values.compactMap({ $0 }).max() {
             let scale = metric == .cacheRate ? 1 : max(1, peak * 1.14)
-            VStack(spacing: 3) {
-                HStack(spacing: 4) {
-                    if metric == .cacheRate {
-                        VStack(alignment: .trailing) {
-                            Text("100%")
-                            Spacer(minLength: 0)
-                            Text("0%")
-                        }
-                        .font(.system(size: 8.5))
-                        .foregroundStyle(Theme.outline)
-                        .frame(width: 24, height: plotHeight, alignment: .trailing)
+            HStack(alignment: .top, spacing: 4) {
+                if metric == .cacheRate {
+                    VStack(alignment: .trailing) {
+                        Text("100%")
+                        Spacer(minLength: 0)
+                        Text("0%")
                     }
-                    plot(values: values, peak: peak, scale: scale)
-                        .frame(height: plotHeight)
-                    Text("Peak \(metric.format(peak, compact: true))")
-                        .font(.system(size: 9).monospacedDigit())
-                        .foregroundStyle(Theme.onSurfaceVariant)
-                        .fixedSize()
-                        .offset(y: ordinate(peak, scale: scale, height: plotHeight) - plotHeight / 2)
-                        .frame(width: peakWidth, alignment: .leading)
+                    .font(.system(size: 8.5))
+                    .foregroundStyle(Theme.outline)
+                    .frame(width: 24, height: plotHeight, alignment: .trailing)
                 }
-                timeAxis
+                GeometryReader { geometry in
+                    let width = geometry.size.width
+                    VStack(spacing: axisSpacing) {
+                        plot(values: values, peak: peak, scale: scale, width: width)
+                            .frame(width: width, height: plotHeight)
+                        timeAxis(width: width)
+                    }
+                }
+                .frame(height: plotHeight + axisSpacing + axisHeight)
+                Text("Peak \(metric.format(peak, compact: true))")
+                    .font(.system(size: 9).monospacedDigit())
+                    .foregroundStyle(Theme.onSurfaceVariant)
+                    .fixedSize()
+                    .frame(width: peakWidth, height: plotHeight, alignment: .leading)
+                    .offset(y: ordinate(peak, scale: scale, height: plotHeight) - plotHeight / 2)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(metric.rawValue), 15-minute intervals from \(chart.start.formatted(timeStyle)) to \(chart.end.formatted(timeStyle))")
@@ -80,82 +86,76 @@ struct StrataUsageChart: View {
         }
     }
 
-    private var timeAxis: some View {
-        GeometryReader { geometry in
+    private func timeAxis(width: CGFloat) -> some View {
+        ZStack {
             let count = chart.buckets.count
             ForEach(0...3, id: \.self) { index in
                 let boundary = index * count / 3
-                let isEdge = boundary == 0 || boundary == count
-                let alignment: Alignment = boundary == 0 ? .leading : boundary == count ? .trailing : .center
-                let offset = isEdge ? 0 : (Double(boundary) / Double(count) - 0.5) * geometry.size.width
-                Text(boundaryTime(boundary).formatted(timeStyle))
-                    .fixedSize()
-                    .frame(maxWidth: .infinity, alignment: alignment)
-                    .offset(x: offset)
+                let label = Text(boundaryTime(boundary).formatted(timeStyle)).fixedSize()
+                if boundary == 0 || boundary == count {
+                    label.frame(width: width, alignment: boundary == 0 ? .leading : .trailing)
+                } else {
+                    label.position(x: Double(boundary) / Double(count) * width, y: axisHeight / 2)
+                }
             }
         }
-        .frame(height: 12)
+        .frame(width: width, height: axisHeight)
         .font(.system(size: 9).monospacedDigit())
         .foregroundStyle(Theme.outline)
-        .padding(.leading, metric == .cacheRate ? 28 : 0)
-        .padding(.trailing, peakWidth + 4)
     }
 
-    private func plot(values: [Double?], peak: Double, scale: Double) -> some View {
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            Canvas { context, size in
-                let base = size.height - 2
-                let groups = segments(values: values, scale: scale, size: size)
-                for group in groups {
-                    guard let first = group.first, let last = group.last else { continue }
-                    if group.count > 1 {
-                        var line = Path()
-                        line.addLines(group)
-                        var fill = line
-                        fill.addLine(to: CGPoint(x: last.x, y: base))
-                        fill.addLine(to: CGPoint(x: first.x, y: base))
-                        fill.closeSubpath()
-                        context.fill(fill, with: .color(metric.tint.opacity(0.1)))
-                        context.stroke(line, with: .color(metric.tint), style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round))
-                    } else {
-                        drawDot(first, in: context, diameter: 3)
-                    }
+    private func plot(values: [Double?], peak: Double, scale: Double, width: CGFloat) -> some View {
+        Canvas { context, size in
+            let base = size.height - 2
+            let groups = segments(values: values, scale: scale, size: size)
+            for group in groups {
+                guard let first = group.first, let last = group.last else { continue }
+                if group.count > 1 {
+                    var line = Path()
+                    line.addLines(group)
+                    var fill = line
+                    fill.addLine(to: CGPoint(x: last.x, y: base))
+                    fill.addLine(to: CGPoint(x: first.x, y: base))
+                    fill.closeSubpath()
+                    context.fill(fill, with: .color(metric.tint.opacity(0.1)))
+                    context.stroke(line, with: .color(metric.tint), style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round))
+                } else {
+                    drawDot(first, in: context, diameter: 3)
                 }
-                context.stroke(horizontal(at: base, width: size.width), with: .color(Theme.outlineVariant), lineWidth: 0.6)
-                let peakY = ordinate(peak, scale: scale, height: size.height)
-                context.stroke(horizontal(at: peakY, width: size.width), with: .color(Theme.outline),
-                               style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [1, 4]))
+            }
+            context.stroke(horizontal(at: base, width: size.width), with: .color(Theme.outlineVariant), lineWidth: 0.6)
+            let peakY = ordinate(peak, scale: scale, height: size.height)
+            context.stroke(horizontal(at: peakY, width: size.width), with: .color(Theme.outline),
+                           style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [1, 4]))
 
-                if let index = hoveredBucket, let value = values[index] {
-                    let position = point(at: index, value: value, scale: scale, size: size)
-                    let guide = Path { path in
-                        path.move(to: CGPoint(x: position.x, y: 2))
-                        path.addLine(to: CGPoint(x: position.x, y: base))
-                    }
-                    context.stroke(guide, with: .color(Theme.outlineVariant), lineWidth: 1)
-                    drawDot(position, in: context, diameter: 5)
+            if let index = hoveredBucket, let value = values[index] {
+                let position = point(at: index, value: value, scale: scale, size: size)
+                let guide = Path { path in
+                    path.move(to: CGPoint(x: position.x, y: 2))
+                    path.addLine(to: CGPoint(x: position.x, y: base))
                 }
+                context.stroke(guide, with: .color(Theme.outlineVariant), lineWidth: 1)
+                drawDot(position, in: context, diameter: 5)
             }
-            .contentShape(Rectangle())
-            .onContinuousHover { phase in
-                switch phase {
-                case .active(let location):
-                    hoveredBucket = min(values.count - 1, max(0, Int(location.x / max(1, width) * Double(values.count))))
-                case .ended:
-                    hoveredBucket = nil
-                }
+        }
+        .contentShape(Rectangle())
+        .onContinuousHover { phase in
+            switch phase {
+            case .active(let location):
+                hoveredBucket = min(values.count - 1, max(0, Int(location.x / max(1, width) * Double(values.count))))
+            case .ended:
+                hoveredBucket = nil
             }
-            .overlay(alignment: .topLeading) {
-                if let index = hoveredBucket {
-                    Text(intervalCaption(index, value: values[index]))
-                        .font(.system(size: 9).monospacedDigit())
-                        .foregroundStyle(Theme.onSurface)
-                        .padding(.horizontal, 5).padding(.vertical, 2)
-                        .background(Theme.surfaceContainerHighest, in: RoundedRectangle(cornerRadius: 4))
-                        .padding(2)
-                        .allowsHitTesting(false)
-                }
+        }
+        .overlay(alignment: .topLeading) {
+            if let index = hoveredBucket {
+                Text(intervalCaption(index, value: values[index]))
+                    .font(.system(size: 9).monospacedDigit())
+                    .foregroundStyle(Theme.onSurface)
+                    .padding(.horizontal, 5).padding(.vertical, 2)
+                    .background(Theme.surfaceContainerHighest, in: RoundedRectangle(cornerRadius: 4))
+                    .padding(2)
+                    .allowsHitTesting(false)
             }
         }
         .onChange(of: metric) { hoveredBucket = nil }
