@@ -65,17 +65,7 @@ struct StrataUsageChart: View {
                         .offset(y: ordinate(peak, scale: scale, height: plotHeight) - plotHeight / 2)
                         .frame(width: peakWidth, alignment: .leading)
                 }
-                HStack {
-                    ForEach(0...3, id: \.self) { index in
-                        if index > 0 { Spacer(minLength: 0) }
-                        let offset = chart.end.timeIntervalSince(chart.start) * Double(index) / 3
-                        Text(chart.start.addingTimeInterval(offset).formatted(timeStyle))
-                    }
-                }
-                .font(.system(size: 9).monospacedDigit())
-                .foregroundStyle(Theme.outline)
-                .padding(.leading, metric == .cacheRate ? 28 : 0)
-                .padding(.trailing, peakWidth + 4)
+                timeAxis
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(metric.rawValue), 15-minute intervals from \(chart.start.formatted(timeStyle)) to \(chart.end.formatted(timeStyle))")
@@ -88,6 +78,27 @@ struct StrataUsageChart: View {
                 .foregroundStyle(Theme.onSurfaceVariant)
                 .frame(height: plotHeight + 14, alignment: .center)
         }
+    }
+
+    private var timeAxis: some View {
+        GeometryReader { geometry in
+            let count = chart.buckets.count
+            ForEach(0...3, id: \.self) { index in
+                let boundary = index * count / 3
+                let isEdge = boundary == 0 || boundary == count
+                let alignment: Alignment = boundary == 0 ? .leading : boundary == count ? .trailing : .center
+                let offset = isEdge ? 0 : (Double(boundary) / Double(count) - 0.5) * geometry.size.width
+                Text(boundaryTime(boundary).formatted(timeStyle))
+                    .fixedSize()
+                    .frame(maxWidth: .infinity, alignment: alignment)
+                    .offset(x: offset)
+            }
+        }
+        .frame(height: 12)
+        .font(.system(size: 9).monospacedDigit())
+        .foregroundStyle(Theme.outline)
+        .padding(.leading, metric == .cacheRate ? 28 : 0)
+        .padding(.trailing, peakWidth + 4)
     }
 
     private func plot(values: [Double?], peak: Double, scale: Double) -> some View {
@@ -181,9 +192,13 @@ struct StrataUsageChart: View {
         context.fill(Path(ellipseIn: dot), with: .color(metric.tint))
     }
 
+    private func boundaryTime(_ index: Int) -> Date {
+        chart.start.addingTimeInterval(Double(index) * StrataUsageReport.Chart.bucketDuration)
+    }
+
     private func intervalCaption(_ index: Int, value: Double?) -> String {
-        let start = chart.start.addingTimeInterval(Double(index) * StrataUsageReport.Chart.bucketDuration)
-        let end = start.addingTimeInterval(StrataUsageReport.Chart.bucketDuration)
+        let start = boundaryTime(index)
+        let end = boundaryTime(index + 1)
         let unit = switch metric {
         case .tokens: " tokens"
         case .requests: value == 1 ? " request" : " requests"
