@@ -22,7 +22,7 @@ struct ProviderStoryPresentation: Equatable, Sendable {
     let poolID: String
     let title: String
     let subtitle: String
-    /// "Your top pick right now", "Ranked 4th in Use now", "Back in 39h".
+    /// "Your top pick right now", "Ranked 4th among recommended pools", "Back in 39h".
     let standing: String
     let tone: Tone
     /// The window the story is about, and its "% left" (nil when unmeasured).
@@ -84,7 +84,7 @@ struct ProviderStoryPresentation: Equatable, Sendable {
             standing = "Your top pick right now"
             tone = pool.isAheadOfPace ? .caution : .good
         case (let r?, _, _):
-            standing = "Ranked \(Self.ordinal(r + 1)) in Use now"
+            standing = "Ranked \(Self.ordinal(r + 1)) among recommended pools"
             tone = pool.isAheadOfPace ? .caution : .good
         case (_, let e?, _):
             standing = e.pool.returnsAt != nil && !e.returnText.hasPrefix("Reset passed")

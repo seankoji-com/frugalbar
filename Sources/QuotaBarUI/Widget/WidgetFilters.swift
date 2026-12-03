@@ -26,7 +26,7 @@ public struct WidgetFilters: Codable, Equatable, Sendable {
         }
     }
 
-    /// The pool the story follows; nil follows the Use-now top pick.
+    /// The pool the story follows. Nil follows the menu bar's recommendation.
     public var storyPoolID: String? = nil
 
     /// The Tokens layout's providers. Empty means every provider with a token source.

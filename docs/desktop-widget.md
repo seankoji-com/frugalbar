@@ -8,7 +8,7 @@ The segmented **Story | Tokens** control in the filter bar picks the body. The c
 
 | Layout | Shows |
 |---|---|
-| **Story** (default) | One pool, told in sentences: how much is left of the window the story follows, how much has gone and how fast against an even pace, when it would run out (labelled with its basis, recent rate or the window's average), when it resets, its other windows, and recent events, above the chart of that window. It follows the popover's top Use-now pick; the pool menu pins any other pool |
+| **Story** (default) | One pool, told in sentences: how much is left of the window the story follows, how much has gone and how fast against an even pace, when it would run out (labelled with its basis, recent rate or the window's average), when it resets, its other windows, and recent events, above the chart of that window. It follows the menu bar's recommended pool. Use the pool menu to pin a different pool. |
 | **Tokens** | Raw token consumption across providers as a stacked area, described under [Tokens layout](#tokens-layout) |
 
 The story makes no claim that was not measured or published. A spent or blocked pool says when it comes back; a stale one leads with the failed poll and makes no projection. Figures are "% left" and times use one unit (`39h`, `5d`), as in the popover.
@@ -61,7 +61,7 @@ The vendor menu lists the providers that have token data, and the range picker o
 
 | Filter | Layout | Options | Default |
 |---|---|---|---|
-| Pool | Story | The Use-now top pick, or any pool | Top pick |
+| Pool | Story | The menu bar's recommended pool or a pinned pool | Top pick |
 | Subscriptions | Tokens | All, or any subset of providers with token data. Ticking every provider is stored as "all", so a provider you add later appears automatically | All |
 | Range | Tokens | 24h, 7d, 30d | 24h |
 

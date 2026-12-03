@@ -3,9 +3,7 @@ import Testing
 @testable import QuotaBarCore
 @testable import QuotaBarUI
 
-/// The continuation's first judged repair: each surface reads the shared
-/// answer rather than holding its own copy of it.
-@Suite("Glance surfaces share one answer")
+@Suite("Menu bar and quota details")
 struct GlanceRoundOneRepairTests {
     private typealias Fixtures = GlanceFixtures
     private let now = GlanceFixtures.now
@@ -18,26 +16,13 @@ struct GlanceRoundOneRepairTests {
                           [Fixtures.bar("WK", 1.0, resetsInHours: 48, windowHours: 168)], urgency: .critical)
     }
 
-    @Test("the popover's Use-now line names the menu bar's pick and the soonest return")
-    func useNowMatchesMenuBar() throws {
+    @Test("the menu bar names the recommended pool and its usage")
+    func menuBarRecommendation() throws {
         let glance = GlancePresentation(snapshots: [codex, spent], now: now)
         let pick = try #require(glance.ranking.first)
-        let useNow = UseNowPresentation(glance: glance)
-        #expect(useNow.snapshotID == pick.pool.id)
-        #expect(useNow.headline == "Use \(GlancePresentation.spokenName(pick.pool))")
-        #expect(useNow.detail?.contains("34% WK used") == true)
-        #expect(useNow.backSoon?.hasPrefix("Back soonest:") == true)
-        #expect(useNow.backSoon?.contains("2d") == true)
+        #expect(pick.pool.id == codex.id)
+        #expect(glance.menuTitle.spoken.hasPrefix("Use Codex"))
         #expect(glance.menuTitle.text.contains("34% WK used"))
-    }
-
-    @Test("nothing usable: the line says what the menu bar says and opens nothing")
-    func useNowWithoutPick() {
-        let glance = GlancePresentation(snapshots: [spent], now: now)
-        let useNow = UseNowPresentation(glance: glance)
-        #expect(useNow.snapshotID == nil)
-        #expect(useNow.headline == glance.menuTitle.text)
-        #expect(useNow.tone == .none)
     }
 
     @Test("a pool named after its service is spoken once")

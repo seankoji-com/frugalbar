@@ -47,12 +47,13 @@ OpenRouter and xAI answer the incident API with 403. Google (Gemini), Kiro, Open
 
 ### Reset trackers
 
-No vendor publishes bonus resets anywhere a program can read; they are announced on X. Two community trackers keep a curated, dated record with links to the posts. Polled every **hour**. No credential.
+Vendors announce bonus resets on X. FrugalBar reads community trackers with dated records and links to the original posts every **hour**, without credentials.
 
 | Tracker | Vendors | Read | Not read |
 |---|---|---|---|
 | `claude-resets.com/api/resets` | Claude (from @ClaudeDevs and Anthropic staff), Codex (from @thsottiaux) | `kind: "reset"` entries; `resetType: "banked"` and `usableUntil` for banked resets | `kind: "policy"` entries (limit changes), ids in `meta.provisionalEventIds` (not yet verified) |
 | `whenreset.dev/api/resets` | Grok | `type: "reset"` and `type: "card"` (banked) with a `landedAt` | The `watch` block (scheduled and expected resets), forecasts, every other vendor |
+| `resetwhen.com/api/resets` | Antigravity Gemini | Verified `full_reset` announcements for Gemini or all Antigravity models, keyed by the original X post ID | Forecasts, limit changes, unverified entries, future dates and entries without a matching original post link |
 
 Each vendor comes from exactly one tracker, so a reset is never recorded twice from two posts. codex-reset.com was evaluated and left out: its timeline classifies posts automatically and files non-resets under `type: "reset"`, and its `/api/forecast` is a self-described experimental model.
 

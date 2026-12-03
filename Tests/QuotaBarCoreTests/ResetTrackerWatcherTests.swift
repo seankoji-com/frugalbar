@@ -56,6 +56,48 @@ struct ResetTrackerWatcherTests {
         name: "whenreset", url: URL(string: "https://example.invalid/w")!, host: "whenreset.dev",
         vendors: [.grok], format: .whenReset)
 
+    @Test("ResetWhen adds the 1 December Gemini reset to news once under its X post ID")
+    func antigravityResetNews() async throws {
+        let date = "2026-12-01T06:19:52.000Z"
+        let id = "2127648858826223888"
+        let source = "https://x.com/_mohansolo/status/\(id)"
+        let entry = """
+            {"id":"2026-12-01-antigravity-global-reset-223888","occurredAt":"\(date)",
+             "product":"antigravity","models":["gemini","argon","neon"],"tiers":["all"],
+             "verified":true,"eventType":"full_reset","tweetId":"\(id)","sourceUrl":"\(source)"}
+            """
+        let rejected = [
+            entry.replacingOccurrences(of: "full_reset", with: "limit_change"),
+            entry.replacingOccurrences(of: "true", with: "false"),
+            entry.replacingOccurrences(of: "antigravity\",\"models", with: "ai-studio\",\"models"),
+            entry.replacingOccurrences(of: #"["gemini","argon","neon"]"#, with: #"["argon"]"#),
+            entry.replacingOccurrences(of: source, with: "https://x.com/_mohansolo/status/99"),
+            entry.replacingOccurrences(of: date, with: "2026-12-04T00:00:00Z"),
+            #"{"verified":"yes"}"#,
+        ]
+        let payload = Data("""
+            {"forecast":{"events":[\(entry)]},"events":[\(([entry] + rejected).joined(separator: ","))]}
+            """.utf8)
+        let tracker = try #require(ResetTracker.named("resetwhen-antigravity"))
+        let watcher = ResetTrackerWatcher(trackers: [tracker]) { _ in payload }
+        let observedAt = try #require(ResetTrackerWatcher.parseDate("2026-12-03T00:00:00Z"))
+        let pending = await watcher.prepare(vendors: [.gemini], now: observedAt)
+
+        #expect(pending.fetched)
+        #expect(pending.events.map(\.id) == ["vendor_reset|gemini|\(id)"])
+        let event = try #require(pending.events.first)
+        #expect(event.title == "Antigravity Gemini reset for everyone")
+        #expect(event.source == .resetTracker(name: "resetwhen-antigravity"))
+        #expect(event.url == URL(string: source))
+        #expect(event.occurredAt == ResetTrackerWatcher.parseDate(date))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ResetWhenTests-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = QuotaHistoryStore(databaseURL: directory.appendingPathComponent("history.sqlite3"), isTestHost: true)
+        #expect(try await store.recordEvents(pending.events) == [event])
+        #expect(try await store.recordEvents(pending.events).isEmpty)
+        #expect(try await store.fetchResetNews(now: observedAt) == [event])
+    }
+
     @Test("claude-resets: resets only, provisional ids skipped, codex mapped to OpenAI")
     func parsesClaudeResets() throws {
         let resets = try #require(ResetTrackerWatcher.parse(Data(Self.claudeResets.utf8), format: .claudeResets))

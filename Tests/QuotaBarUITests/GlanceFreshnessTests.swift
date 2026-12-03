@@ -66,20 +66,14 @@ struct GlanceFreshnessTests {
         let pick = try #require(glance.ranking.first)
         #expect(pick.binding.bar.allowanceRole == .bonus)
         #expect(glance.menuTitle.text.contains("on bonus"))
-        let useNow = UseNowPresentation(glance: glance)
-        #expect(useNow.detail?.hasPrefix("On bonus allowance") == true)
-        #expect(useNow.detail?.contains("expires in") == true)
-        #expect(useNow.detail?.contains("resets in") == false)
     }
 
-    @Test("with no pick, the popover line counts down in Subscriptions' unit")
-    func noPickCountdownMatchesGrid() throws {
+    @Test("with no pick, the menu bar shows the next return")
+    func menuBarShowsNextReturn() {
         let spent = Fixtures.snapshot("claude-secondary", .claude, "Secondary",
                                       [Fixtures.bar("WK", 1.0, resetsInHours: 38, windowHours: 168)],
                                       urgency: .critical)
         let glance = GlancePresentation(snapshots: [spent], now: now)
-        let compact = try #require(ResetCountdownBadge.compact(now.addingTimeInterval(38 * 3600), now: now))
-        #expect(UseNowPresentation(glance: glance).headline.contains("next \(compact)"))
         #expect(glance.menuTitle.text.contains("next 38h"))
     }
 

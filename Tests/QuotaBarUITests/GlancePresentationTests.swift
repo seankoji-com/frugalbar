@@ -101,7 +101,6 @@ struct GlancePresentationTests {
         #expect(glance.pools.map(\.accountTag) == ["Primary", "Secondary"])
         #expect(glance.menuTitle.text.hasPrefix("Primary · "))
         #expect(glance.menuTitle.spoken.contains("OpenDesign · Primary"))
-        #expect(UseNowPresentation(glance: glance).headline == "Use OpenDesign · Primary")
     }
 
     /// Review R1: at an exact tie the title must print what the pick's

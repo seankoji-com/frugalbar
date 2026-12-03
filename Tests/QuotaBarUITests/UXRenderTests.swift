@@ -15,12 +15,14 @@ struct UXRenderTests {
         let output = try #require(ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"])
         let directory = URL(fileURLWithPath: output)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let report = try #require(StrataUsageReport.decode(Data("""
+        let export = Data("""
             {"version":1,"generatedAt":"2026-12-02T11:01:00Z",
              "windowStart":"2026-11-25T11:00:00Z","windowEnd":"2026-12-02T11:00:00Z",
              "routes":[{"requested":"review-flash","servedBy":"strata-review-flash",
                         "requests":25,"inputTokens":240001,"outputTokens":null}]}
-            """.utf8), now: Date(timeIntervalSince1970: 1_800_000_000)))
+            """.utf8)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let report = try #require(StrataUsageReport.decode(export, now: now))
         for light in [false, true] {
             try await save(
                 StrataUsageCard(report: report, readFailed: true).frame(width: 380),
@@ -31,6 +33,39 @@ struct UXRenderTests {
         for label in ["Recorded Strata usage", "Last reading", "Unverified", "Unknown"] {
             #expect(words.contains { $0.contains(label) })
         }
+        try await save(StrataUsageRow(report: report, readFailed: false,
+                                     now: report.generatedAt.addingTimeInterval(2 * 3600)).frame(width: 396),
+                       name: "strata-older-export", directory: directory, light: true)
+        #expect(try renderedText("strata-older-export", directory: directory).contains { $0.contains("Older export") })
+
+        let exportURL = directory.appendingPathComponent("strata-usage-fixture.json")
+        try export.write(to: exportURL)
+        let providers = GlanceFixtures.batchWithWallet.prefix(2).map { FixtureProvider(snapshot: $0) }
+        let store = QuotaStore(manager: QuotaManager(providerFactory: { providers }), strataUsageURL: exportURL)
+        await store.load()
+        for light in [false, true] {
+            let name = light ? "strata-usage-popover-light" : "strata-usage-popover"
+            try await save(PopoverRootView(store: store, availableHeightProvider: { 1_100 }),
+                           name: name, directory: directory, light: light)
+            let popoverWords = try renderedText(name, directory: directory)
+            #expect(popoverWords.contains { $0.contains("Strata usage") })
+            #expect(popoverWords.contains { $0.contains("25 recorded requests") })
+            #expect(popoverWords.contains { $0.contains("7 days to") })
+            #expect(!popoverWords.contains { $0.contains("Back soonest") })
+        }
+        let history = QuotaHistoryStore(databaseURL: directory.appendingPathComponent("strata-history.sqlite3"))
+        let codex = HistoryOverviewPresentation.Subject(id: "openai", vendor: .openai, name: "Codex")
+        try await save(
+            HistoryRootView(liveStore: history, sampleStore: history, initialTab: .tokens,
+                            subjectSource: { ([codex], []) }, strataUsageURL: exportURL, clock: { now },
+                            sampleMode: .explicit(false))
+                .frame(width: 880, height: 560),
+            name: "strata-usage-history", directory: directory, light: true
+        )
+        let historyWords = try renderedText("strata-usage-history", directory: directory)
+        let strataHeading = try #require(historyWords.firstIndex { $0.contains("Recorded Strata usage") })
+        let activityHeading = try #require(historyWords.firstIndex { $0.contains("Project Activity Breakdown") })
+        #expect(strataHeading < activityHeading)
     }
 
     @Test func renderResetNews() async throws {
@@ -50,10 +85,16 @@ struct UXRenderTests {
             occurredAt: now.addingTimeInterval(-240), observedAt: now,
             source: .resetTracker(name: "claude-resets"), url: URL(string: "https://example.test/post")
         )
+        let gemini = AIEvent(
+            id: "gemini", kind: .vendorReset, vendorId: .gemini, title: "Antigravity Gemini reset for everyone",
+            detail: nil, occurredAt: Date(timeIntervalSince1970: 1_796_105_992), observedAt: now,
+            source: .resetTracker(name: "resetwhen-antigravity"),
+            url: URL(string: "https://x.com/_mohansolo/status/2127648858826223888")
+        )
         for light in [false, true] {
             let suffix = light ? "-light" : ""
             for (name, state) in [
-                ("rows", ResetNewsState.loaded([restored, vendor])), ("empty", .loaded([])), ("failed", .readFailed),
+                ("rows", ResetNewsState.loaded([restored, vendor, gemini])), ("empty", .loaded([])), ("failed", .readFailed),
             ] {
                 try await save(
                     ResetNewsSection(state: state, now: now)
@@ -67,6 +108,7 @@ struct UXRenderTests {
         let rows = try renderedText("reset-news-rows", directory: directory)
         #expect(rows.contains { $0.contains("Codex weekly usage restored") })
         #expect(rows.contains { $0.contains("Vendor post") })
+        #expect(rows.contains { $0.contains("Antigravity Gemini reset for everyone") })
         #expect(!rows.contains { $0.contains("likely used") })
         #expect(try renderedText("reset-news-empty", directory: directory).contains { $0.contains("No unusual resets") })
         #expect(try renderedText("reset-news-failed", directory: directory).contains { $0.contains("read reset history") })
@@ -1638,7 +1680,9 @@ struct UXRenderTests {
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
         try VNImageRequestHandler(url: url).perform([request])
-        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        return (request.results ?? [])
+            .sorted { $0.boundingBox.midY > $1.boundingBox.midY }
+            .compactMap { $0.topCandidates(1).first?.string }
     }
 
     /// Read the hosted AppKit accessibility tree, including SwiftUI's combined
