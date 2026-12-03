@@ -142,6 +142,20 @@ struct UXRenderTests {
         for label in ["Strata usage", "Requests", "Cache rate", "Peak"] {
             #expect(row.contains { $0.contains(label) })
         }
+        let exportURL = directory.appendingPathComponent("strata-chart-fixture.json")
+        try data.write(to: exportURL)
+        let providers = GlanceFixtures.batchWithWallet.prefix(2).map { FixtureProvider(snapshot: $0) }
+        let store = QuotaStore(manager: QuotaManager(providerFactory: { providers }), strataUsageURL: exportURL)
+        await store.load()
+        for light in [false, true] {
+            let name = light ? "strata-chart-popover-light" : "strata-chart-popover"
+            try await save(PopoverRootView(store: store, availableHeightProvider: { 1_100 }),
+                           name: name, directory: directory, light: light)
+            let words = try renderedText(name, directory: directory)
+            for label in ["Subscriptions", "Wallet", "Strata usage", "Cache rate", "Peak"] {
+                #expect(words.contains { $0.contains(label) })
+            }
+        }
         for metric in StrataUsageMetric.allCases {
             let name = "strata-chart-\(metric.id)"
             try await save(GlanceCard { StrataUsageChart(chart: chart, metric: metric).padding(12) }

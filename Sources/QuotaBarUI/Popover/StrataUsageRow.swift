@@ -50,7 +50,7 @@ struct StrataUsageRow: View {
                 .labelsHidden()
                 .pickerStyle(.segmented)
                 .controlSize(.small)
-                .frame(width: 188)
+                .frame(width: 204)
             }
             StrataUsageChart(chart: chart, metric: metric)
                 .padding(.leading, 29)
