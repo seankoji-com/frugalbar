@@ -6,13 +6,13 @@ SET LOCAL TIME ZONE 'UTC';
 SELECT NOT pg_is_in_recovery() AS is_primary \gset
 \if :is_primary
 WITH clock AS (
-    SELECT date_trunc('second', CURRENT_TIMESTAMP) AS until_at
-), routes AS (
-    SELECT model_group AS route, model_id AS deployment, count(*) AS requests,
-           CASE WHEN count(prompt_tokens) = count(*) AND min(prompt_tokens) > 0
-                THEN sum(prompt_tokens) END AS input_tokens,
-           CASE WHEN count(completion_tokens) = count(*) AND min(completion_tokens) > 0
-                THEN sum(completion_tokens) END AS output_tokens
+    SELECT date_trunc('second', CURRENT_TIMESTAMP) AS until_at,
+           date_bin('15 minutes', CURRENT_TIMESTAMP, TIMESTAMPTZ '2000-01-01') AS chart_end
+), spend AS (
+    SELECT model_group AS route, model_id AS deployment, "startTime" AT TIME ZONE 'UTC' AS started,
+           prompt_tokens, completion_tokens,
+           CASE WHEN "startTime" >= (chart_end - INTERVAL '6 hours') AT TIME ZONE 'UTC'
+                THEN metadata::jsonb #> '{usage_object,prompt_tokens_details,cached_tokens}' END AS cached
     FROM public."LiteLLM_SpendLogs" CROSS JOIN clock
     WHERE "startTime" >= (until_at - interval '7 days') AT TIME ZONE 'UTC'
       AND "startTime" < until_at AT TIME ZONE 'UTC'
@@ -22,7 +22,42 @@ WITH clock AS (
           ('review-flash', 'strata-review-flash'),
           ('review-free', 'strata-review-free')
       )
-    GROUP BY model_group, model_id
+), routes AS (
+    SELECT route, deployment, count(*) AS requests,
+           CASE WHEN count(prompt_tokens) = count(*) AND min(prompt_tokens) > 0
+                THEN sum(prompt_tokens) END AS input_tokens,
+           CASE WHEN count(completion_tokens) = count(*) AND min(completion_tokens) > 0
+                THEN sum(completion_tokens) END AS output_tokens
+    FROM spend
+    GROUP BY route, deployment
+), chart_spend AS (
+    SELECT date_bin('15 minutes', started, chart_end) AS bucket,
+           prompt_tokens AS input_tokens,
+           completion_tokens AS output_tokens,
+           -- The proxy's response-cache flag is a different metric. Only take
+           -- an explicit prompt-cache count from the provider usage metadata.
+           CASE WHEN jsonb_typeof(cached) = 'number' AND cached::text ~ '^[0-9]{1,18}$'
+                THEN CASE WHEN cached::text::bigint <= prompt_tokens THEN cached::text::bigint END
+           END AS cached_input_tokens
+    FROM spend CROSS JOIN clock
+    WHERE started >= chart_end - INTERVAL '6 hours' AND started < chart_end
+), chart_buckets AS (
+    SELECT bucket, count(chart_spend.bucket) AS requests,
+           CASE WHEN count(chart_spend.bucket) = 0 THEN 0
+                WHEN count(input_tokens) = count(chart_spend.bucket)
+                 AND count(output_tokens) = count(chart_spend.bucket)
+                 AND min(input_tokens) > 0 AND min(output_tokens) > 0
+                THEN sum(input_tokens) + sum(output_tokens) END AS tokens,
+           CASE WHEN count(input_tokens) = count(chart_spend.bucket) AND min(input_tokens) > 0
+                THEN sum(input_tokens) END AS input_tokens,
+           CASE WHEN count(cached_input_tokens) = count(chart_spend.bucket) AND min(input_tokens) > 0
+                 AND count(input_tokens) = count(chart_spend.bucket)
+                THEN sum(cached_input_tokens) END AS cached_input_tokens
+    FROM clock
+    CROSS JOIN LATERAL generate_series(chart_end - INTERVAL '6 hours', chart_end - INTERVAL '15 minutes',
+                                      INTERVAL '15 minutes') AS intervals(bucket)
+    LEFT JOIN chart_spend USING (bucket)
+    GROUP BY bucket
 )
 SELECT json_build_object(
     'version', 1,
@@ -32,7 +67,14 @@ SELECT json_build_object(
     'routes', COALESCE((SELECT json_agg(json_build_object(
         'requested', route, 'servedBy', deployment, 'requests', requests,
         'inputTokens', input_tokens, 'outputTokens', output_tokens
-    ) ORDER BY route) FROM routes), '[]'::json)
+    ) ORDER BY route) FROM routes), '[]'::json),
+    'chart', json_build_object(
+        'end', to_char(chart_end, 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+        'buckets', (SELECT json_agg(json_build_object(
+            'requests', requests, 'tokens', tokens, 'inputTokens', input_tokens,
+            'cachedInputTokens', cached_input_tokens
+        ) ORDER BY bucket) FROM chart_buckets)
+    )
 )
 FROM clock;
 \endif

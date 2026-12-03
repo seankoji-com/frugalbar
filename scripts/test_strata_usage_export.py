@@ -28,6 +28,20 @@ NOW = datetime(2026, 12, 2, 13, tzinfo=timezone.utc)
 
 
 class StrataUsageExportTests(unittest.TestCase):
+    def test_chart_requires_complete_quarters_and_recorded_cache_counts(self):
+        empty = {"requests": 0, "tokens": 0, "inputTokens": None, "cachedInputTokens": None}
+        measured = {"requests": 1, "tokens": 80, "inputTokens": 60, "cachedInputTokens": 0}
+        chart = {"end": REPORT["windowEnd"], "buckets": [measured] + [empty] * 23}
+
+        def usable(candidate):
+            return exporter.usable_report(json.dumps(dict(REPORT, chart=candidate)).encode(), NOW)
+
+        self.assertTrue(usable(chart))
+        self.assertTrue(usable(dict(chart, buckets=[dict(measured, cachedInputTokens=None)] + [empty] * 23)))
+        self.assertFalse(usable(dict(chart, buckets=chart["buckets"][1:])))
+        self.assertFalse(usable(dict(chart, end="2026-12-02T11:45:00Z")))
+        self.assertFalse(usable(dict(chart, buckets=[dict(measured, cachedInputTokens=61)] + [empty] * 23)))
+
     def test_only_the_expected_serving_deployment_is_accepted(self):
         self.assertTrue(exporter.usable_report(RAW, NOW))
         fallback = RAW.replace(b"strata-review-flash", b"opencode-go-delta-review-flash")

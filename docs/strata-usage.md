@@ -1,8 +1,12 @@
 # Recorded Strata usage
 
-The popover shows recorded Strata requests, available token totals and the end
-of the export window. Select the row to see the breakdown by route in History →
-Tokens. Both views read `~/Library/Application Support/FrugalBar/strata-usage.json`.
+The popover charts six hours of complete 15-minute intervals. Switch between
+tokens, requests and cache rate. The dotted line marks the peak for the selected
+metric. Cache rate is cached input tokens divided by total input tokens. An
+interval with missing token data or no cache-rate denominator leaves a gap.
+Late-arriving spend records can update earlier intervals on the next export.
+Select the Strata heading for the seven-day route breakdown in History → Tokens.
+Both views read `~/Library/Application Support/FrugalBar/strata-usage.json`.
 
 ## Enable hourly exports
 
@@ -18,8 +22,10 @@ From a source checkout, the equivalent command is:
 /usr/bin/python3 scripts/strata-usage-export.py --install
 ```
 
-The installer keeps the exporter and its SQL in FrugalBar's Application Support
-directory, so the job continues after you remove this worktree. It runs at
+When a release changes the exporter, rerun `frugalbar-strata-usage --install`
+after upgrading. The popover shows the seven-day totals until the first chart
+export arrives. The installer copies both files into FrugalBar's Application
+Support directory. The job runs at
 login and every hour while the Mac is awake. It tries the configured `nas` and
 `mint` SSH aliases and uses the report from the PostgreSQL primary. The SSH
 connection and remote Docker command need to work without prompts.

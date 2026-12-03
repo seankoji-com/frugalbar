@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 LABEL = "com.seankoji.frugalbar.strata-usage"
@@ -26,6 +26,33 @@ SERVING_DEPLOYMENTS = {
 
 def positive_count(value):
     return type(value) is int and 0 < value <= 2**63 - 1
+
+
+def usable_chart(chart, window_start, window_end):
+    if chart is None:
+        return True
+    end = datetime.strptime(chart["end"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    buckets = chart["buckets"]
+    period = timedelta(minutes=15)
+    if not (timedelta(0) <= window_end - end < period and end.timestamp() % 900 == 0
+            and end - 24 * period >= window_start and isinstance(buckets, list) and len(buckets) == 24):
+        return False
+    for bucket in buckets:
+        requests = bucket["requests"]
+        tokens = bucket["tokens"]
+        prompt = bucket["inputTokens"]
+        cached = bucket["cachedInputTokens"]
+        if type(requests) is int and requests == 0:
+            if type(tokens) is not int or tokens != 0 or prompt is not None or cached is not None:
+                return False
+            continue
+        if not positive_count(requests) or (prompt is not None and not positive_count(prompt)):
+            return False
+        if tokens is not None and (not positive_count(tokens) or prompt is None or tokens <= prompt):
+            return False
+        if cached is not None and (type(cached) is not int or prompt is None or not 0 <= cached <= prompt):
+            return False
+    return True
 
 
 def usable_report(raw, now):
@@ -55,7 +82,7 @@ def usable_report(raw, now):
                 value = row[name]
                 if value is not None and not positive_count(value):
                     return False
-        return True
+        return usable_chart(report.get("chart"), start, end)
     except (KeyError, TypeError, ValueError):
         return False
 
