@@ -114,6 +114,43 @@ struct UXRenderTests {
         #expect(try renderedText("reset-news-failed", directory: directory).contains { $0.contains("read reset history") })
     }
 
+    @Test func renderStrataCharts() async throws {
+        let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // Synthetic traffic with separate token and request peaks, plus a cache gap.
+        let activity = [3, 5, 2, 7, 9, 4, 5, 11, 24, 18, 6, 4, 12, 42, 27, 15, 8, 5, 21, 33, 18, 11, 17, 25]
+        let buckets = activity.enumerated().map { index, requests in
+            let input = requests * 2_000
+            let output = index == 19 ? 68_000 : requests * 320
+            let cached = index == 16 ? "null" : "\(input * (index == 13 ? 84 : 40 + index) / 100)"
+            return """
+                {"requests":\(requests),"tokens":\(input + output),
+                 "inputTokens":\(input),"cachedInputTokens":\(cached)}
+                """
+        }.joined(separator: ",")
+        let data = Data("""
+            {"version":1,"generatedAt":"2026-12-03T07:01:00Z",
+             "windowStart":"2026-11-26T07:01:00Z","windowEnd":"2026-12-03T07:01:00Z",
+             "routes":[],"chart":{"end":"2026-12-03T07:00:00Z","buckets":[\(buckets)]}}
+            """.utf8)
+        let now = Date(timeIntervalSince1970: 1_796_281_320)
+        let report = try #require(StrataUsageReport.decode(data, now: now))
+        let chart = try #require(report.chart)
+        try await save(StrataUsageRow(report: report, readFailed: false, now: now).frame(width: 396),
+                       name: "strata-chart-row", directory: directory, light: true)
+        let row = try renderedText("strata-chart-row", directory: directory)
+        for label in ["Strata usage", "Requests", "Cache rate", "Peak"] {
+            #expect(row.contains { $0.contains(label) })
+        }
+        for metric in StrataUsageMetric.allCases {
+            let name = "strata-chart-\(metric.id)"
+            try await save(GlanceCard { StrataUsageChart(chart: chart, metric: metric).padding(12) }
+                .frame(width: 396), name: name, directory: directory)
+            let words = try renderedText(name, directory: directory)
+            #expect(words.contains { $0.contains("Peak") })
+        }
+    }
+
     @Test func renderGoogleDeveloperGrant() async throws {
         let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]))
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

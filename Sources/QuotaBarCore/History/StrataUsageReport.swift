@@ -11,11 +11,52 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
         public let outputTokens: Int64?
     }
 
+    public struct Chart: Decodable, Equatable, Sendable {
+        public struct Bucket: Decodable, Equatable, Sendable {
+            public let requests: Int64
+            public let tokens: Int64?
+            public let inputTokens: Int64?
+            public let cachedInputTokens: Int64?
+
+            public var cacheRate: Double? {
+                guard let inputTokens, inputTokens > 0, let cachedInputTokens else { return nil }
+                return Double(cachedInputTokens) / Double(inputTokens)
+            }
+
+            fileprivate var isValid: Bool {
+                if requests == 0 {
+                    return tokens == 0 && inputTokens == nil && cachedInputTokens == nil
+                }
+                guard requests > 0, inputTokens.map({ $0 > 0 }) ?? true else { return false }
+                if let tokens, !(inputTokens.map { tokens > $0 } ?? false) { return false }
+                return cachedInputTokens.map { cached in
+                    inputTokens.map { cached >= 0 && cached <= $0 } ?? false
+                } ?? true
+            }
+        }
+
+        public static let bucketDuration: TimeInterval = 15 * 60
+        public static let bucketCount = 24
+        public let end: Date
+        public let buckets: [Bucket]
+
+        public var start: Date {
+            end.addingTimeInterval(-Self.bucketDuration * Double(Self.bucketCount))
+        }
+
+        fileprivate func isValid(windowStart: Date, windowEnd: Date) -> Bool {
+            end <= windowEnd && windowEnd.timeIntervalSince(end) < Self.bucketDuration
+                && end.timeIntervalSince1970.truncatingRemainder(dividingBy: Self.bucketDuration) == 0
+                && start >= windowStart && buckets.count == Self.bucketCount && buckets.allSatisfy(\.isValid)
+        }
+    }
+
     public let version: Int
     public let generatedAt: Date
     public let windowStart: Date
     public let windowEnd: Date
     public let routes: [Route]
+    public let chart: Chart?
 
     public enum Read: Equatable, Sendable {
         case missing
@@ -56,6 +97,7 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
               report.windowStart < report.windowEnd,
               report.windowEnd <= report.generatedAt,
               report.generatedAt <= now,
+              report.chart?.isValid(windowStart: report.windowStart, windowEnd: report.windowEnd) ?? true,
               report.routes.allSatisfy({ route in
                   servingDeployments[route.requested] == route.servedBy && route.requests > 0
                       && (route.inputTokens.map { $0 > 0 } ?? true)
