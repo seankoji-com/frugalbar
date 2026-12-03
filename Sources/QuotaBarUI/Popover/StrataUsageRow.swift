@@ -20,43 +20,56 @@ struct StrataUsageRow: View {
 
     private func chartCard(_ chart: StrataUsageReport.Chart) -> some View {
         VStack(spacing: 5) {
-            HStack(spacing: 8) {
-                Button(action: openHistory) {
-                    HStack(spacing: 9) {
-                        labelIcon
-                        VStack(alignment: .leading, spacing: 3) {
-                            labelTitle
-                            Text(chartCaption(ending: chart.end))
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(captionColor)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 8, weight: .semibold))
-                            .foregroundStyle(Theme.outline)
-                            .accessibilityHidden(true)
-                    }
-                    .contentShape(Rectangle())
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    chartHeading(chart).fixedSize()
+                    Spacer(minLength: 0)
+                    metricPicker.fixedSize()
                 }
-                .buttonStyle(.plain)
-                .accessibilityHint("Opens recorded Strata usage in History")
-                .help("Chart ends \(chart.end.formatted(date: .abbreviated, time: .shortened))")
-                Spacer(minLength: 0)
-                Picker("Strata usage metric", selection: $metric) {
-                    ForEach(StrataUsageMetric.allCases) { metric in
-                        Text(metric.rawValue).tag(metric)
-                    }
+                VStack(alignment: .leading, spacing: 5) {
+                    chartHeading(chart)
+                    metricPicker.padding(.leading, 29)
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .controlSize(.small)
-                .frame(width: 204)
             }
             StrataUsageChart(chart: chart, metric: metric)
                 .padding(.leading, 29)
         }
         .padding(.horizontal, Theme.cardPadding)
         .padding(.vertical, 9)
+    }
+
+    private func chartHeading(_ chart: StrataUsageReport.Chart) -> some View {
+        Button(action: openHistory) {
+            HStack(spacing: 9) {
+                labelIcon
+                VStack(alignment: .leading, spacing: 3) {
+                    labelTitle
+                    Text(chartCaption(ending: chart.end))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(captionColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(Theme.outline)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens recorded Strata usage in History")
+        .help("Chart ends \(chart.end.formatted(date: .abbreviated, time: .shortened))")
+    }
+
+    private var metricPicker: some View {
+        Picker("Strata usage metric", selection: $metric) {
+            ForEach(StrataUsageMetric.allCases) { metric in
+                Text(metric.rawValue).tag(metric)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .controlSize(.small)
     }
 
     private var labelIcon: some View {

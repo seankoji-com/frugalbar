@@ -136,11 +136,14 @@ struct UXRenderTests {
         let now = Date(timeIntervalSince1970: 1_796_281_320)
         let report = try #require(StrataUsageReport.decode(data, now: now))
         let chart = try #require(report.chart)
-        try await save(StrataUsageRow(report: report, readFailed: false, now: now).frame(width: 396),
-                       name: "strata-chart-row", directory: directory, light: true)
-        let row = try renderedText("strata-chart-row", directory: directory)
-        for label in ["Strata usage", "Requests", "Cache rate", "Peak"] {
-            #expect(row.contains { $0.contains(label) })
+        for width in [396.0, 300.0] {
+            let name = width == 396 ? "strata-chart-row" : "strata-chart-row-narrow"
+            try await save(StrataUsageRow(report: report, readFailed: false, now: now).frame(width: width),
+                           name: name, directory: directory, light: true)
+            let row = try renderedText(name, directory: directory)
+            for label in ["Strata usage", "Tokens", "Requests", "Cache rate", "Peak"] {
+                #expect(row.contains { $0.contains(label) })
+            }
         }
         let exportURL = directory.appendingPathComponent("strata-chart-fixture.json")
         try data.write(to: exportURL)

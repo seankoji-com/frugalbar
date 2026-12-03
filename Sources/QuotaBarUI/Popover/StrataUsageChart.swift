@@ -66,13 +66,11 @@ struct StrataUsageChart: View {
                         .frame(width: peakWidth, alignment: .leading)
                 }
                 HStack {
-                    Text(chart.start.formatted(timeStyle))
-                    Spacer()
-                    Text(chart.end.addingTimeInterval(-4 * 3_600).formatted(timeStyle))
-                    Spacer()
-                    Text(chart.end.addingTimeInterval(-2 * 3_600).formatted(timeStyle))
-                    Spacer()
-                    Text(chart.end.formatted(timeStyle))
+                    ForEach(0...3, id: \.self) { index in
+                        if index > 0 { Spacer(minLength: 0) }
+                        let offset = chart.end.timeIntervalSince(chart.start) * Double(index) / 3
+                        Text(chart.start.addingTimeInterval(offset).formatted(timeStyle))
+                    }
                 }
                 .font(.system(size: 9).monospacedDigit())
                 .foregroundStyle(Theme.outline)
