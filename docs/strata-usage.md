@@ -1,8 +1,8 @@
 # Recorded Strata usage
 
-History → Tokens shows recorded Strata usage after FrugalBar reads an export at
-`~/Library/Application Support/FrugalBar/strata-usage.json`. The card shows the
-export's own window and timestamp.
+The popover shows recorded Strata requests, available token totals and the end
+of the export window. Select the row to see the breakdown by route in History →
+Tokens. Both views read `~/Library/Application Support/FrugalBar/strata-usage.json`.
 
 ## Enable hourly exports
 

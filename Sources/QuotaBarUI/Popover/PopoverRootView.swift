@@ -258,8 +258,6 @@ public struct PopoverRootView: View {
         return VStack(spacing: Theme.sectionGap) {
             ProviderGridView(
                 presentation: grid,
-                // The menu bar's pick, from the same presentation.
-                useNow: UseNowPresentation(glance: glance),
                 onSelect: { snap in
                     if let anim = PopoverInspection.openAnimation(reduceMotion: reduceMotion) {
                         withAnimation(anim) { selectedSnapshot = snap }
@@ -283,6 +281,9 @@ public struct PopoverRootView: View {
                         inspection.focusBalanceSeriesID = seriesID
                     }
                 }
+            }
+            if store.strataUsage != nil || store.strataUsageReadFailed {
+                StrataUsageRow(report: store.strataUsage, readFailed: store.strataUsageReadFailed)
             }
             if let resetNews = store.resetNews {
                 ResetNewsSection(state: resetNews, now: now)

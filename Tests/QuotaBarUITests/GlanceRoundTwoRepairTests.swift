@@ -21,7 +21,6 @@ struct GlanceRoundTwoRepairTests {
         stale.staleReading = StaleReading(reason: .offline, at: now)
         let glance = GlancePresentation(snapshots: [codex, stale], now: now)
         #expect(GlancePresentation.soonestReturn(glance.backSoon, now: now) == nil)
-        #expect(UseNowPresentation(glance: glance).backSoon == nil)
     }
 
     @Test("an account block the vendor did not date promises no return")
@@ -35,7 +34,7 @@ struct GlanceRoundTwoRepairTests {
         let glance = GlancePresentation(snapshots: [codex, limited], now: now)
         let pool = try #require(glance.pools.first { $0.id == "opencode-go:alpha" })
         #expect(pool.returnsAt == nil)
-        #expect(UseNowPresentation(glance: glance).backSoon == nil)
+        #expect(GlancePresentation.soonestReturn(glance.backSoon, now: now) == nil)
     }
 
     @Test("a window the vendor blocked itself dates the account block")
@@ -50,20 +49,7 @@ struct GlanceRoundTwoRepairTests {
         let glance = GlancePresentation(snapshots: [codex, limited], now: now)
         let pool = try #require(glance.pools.first { $0.id == "opencode-go:alpha" })
         #expect(pool.returnsAt == now.addingTimeInterval(336 * 3600))
-        let back = try #require(UseNowPresentation(glance: glance).backSoon)
-        #expect(back.contains(GlancePresentation.spokenName(pool)))
-        let when = try #require(ResetCountdownBadge.compact(now.addingTimeInterval(336 * 3600), now: now))
-        #expect(back.hasSuffix(when))
-    }
-
-    @Test("the Use-now return uses Subscriptions' countdown unit")
-    func useNowCountdownMatchesGrid() throws {
-        let spent = Fixtures.snapshot("claude-secondary", .claude, "Secondary",
-                                      [Fixtures.bar("WK", 1.0, resetsInHours: 28, windowHours: 168)], urgency: .critical)
-        let glance = GlancePresentation(snapshots: [codex, spent], now: now)
-        let line = try #require(UseNowPresentation(glance: glance).backSoon)
-        let compact = try #require(ResetCountdownBadge.compact(now.addingTimeInterval(28 * 3600), now: now))
-        #expect(line.hasSuffix("· \(compact)"))
+        #expect(GlancePresentation.soonestReturn(glance.backSoon, now: now)?.pool.id == pool.id)
     }
 
     @Test("an inspector whose pool the store dropped has no current copy")

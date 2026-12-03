@@ -274,6 +274,9 @@ public struct HistoryRootView: View {
                     Rectangle().fill(Theme.outlineVariant.opacity(0.25)).frame(width: 1)
                     ScrollView {
                         VStack(spacing: 14) {
+                            if !isSampleMode, strataReport != nil || strataReadFailed {
+                                StrataUsageCard(report: strataReport, readFailed: strataReadFailed)
+                            }
                             if selectedSubject != nil {
                                 if !isLoading {
                                     if isAttributionLoading, attribution == nil,
@@ -285,9 +288,6 @@ public struct HistoryRootView: View {
                                     }
                                 }
                                 telemetryCard
-                            }
-                            if !isSampleMode, strataReport != nil || strataReadFailed {
-                                StrataUsageCard(report: strataReport, readFailed: strataReadFailed)
                             }
                         }
                         .padding(16)

@@ -34,7 +34,10 @@ public final class QuotaStore {
     /// empty list is "not read yet", never "no events".
     public private(set) var recentEventsLoaded = false
     private(set) var resetNews: ResetNewsState?
+    private(set) var strataUsage: StrataUsageReport?
+    private(set) var strataUsageReadFailed = false
     private var eventReadSerial = 0
+    private var strataUsageReadSerial = 0
     /// The latest balance-history read failed; `balanceSeries` is the last good one.
     public private(set) var balanceSeriesReadFailed = false
     /// Recorded balance-over-time points per series id, for the popover's inline
@@ -69,6 +72,7 @@ public final class QuotaStore {
     private let vendorReadingsLoader: (@Sendable (_ vendor: VendorIdentifier, _ since: Date?) async -> [QuotaHistoryStore.ReadingRecord]?)?
     private let eventsLoader: (@Sendable (_ vendor: VendorIdentifier?, _ instanceId: String?, _ kinds: Set<AIEventKind>?, _ since: Date?, _ limit: Int?) async -> [AIEvent]?)?
     private let resetNewsLoader: (@Sendable (Date) async -> [AIEvent]?)?
+    private let strataUsageURL: URL?
     private let tokenUsageLoader: (@Sendable (_ since: Date, _ until: Date, _ bucketSeconds: Int, _ anchor: Date) async -> QuotaHistoryStore.TokenUsage?)?
     private let balanceSeriesLoader: (@Sendable (_ since: Date, _ until: Date, _ bucketSeconds: Int, _ seriesIds: [String]?) async -> [String: [BalancePoint]]?)?
     private let activityStatusLoader: (@Sendable () async -> ActivityIngestionEngine.Status?)?
@@ -102,6 +106,7 @@ public final class QuotaStore {
         vendorReadingsLoader: (@Sendable (_ vendor: VendorIdentifier, _ since: Date?) async -> [QuotaHistoryStore.ReadingRecord]?)? = nil,
         eventsLoader: (@Sendable (_ vendor: VendorIdentifier?, _ instanceId: String?, _ kinds: Set<AIEventKind>?, _ since: Date?, _ limit: Int?) async -> [AIEvent]?)? = nil,
         resetNewsLoader: (@Sendable (Date) async -> [AIEvent]?)? = nil,
+        strataUsageURL: URL? = nil,
         tokenUsageLoader: (@Sendable (_ since: Date, _ until: Date, _ bucketSeconds: Int, _ anchor: Date) async -> QuotaHistoryStore.TokenUsage?)? = nil,
         balanceSeriesLoader: (@Sendable (_ since: Date, _ until: Date, _ bucketSeconds: Int, _ seriesIds: [String]?) async -> [String: [BalancePoint]]?)? = nil,
         activityStatusLoader: (@Sendable () async -> ActivityIngestionEngine.Status?)? = nil,
@@ -116,6 +121,7 @@ public final class QuotaStore {
         self.eventsLoader = eventsLoader
         self.resetNewsLoader = resetNewsLoader
         self.resetNews = resetNewsLoader == nil ? nil : .loading
+        self.strataUsageURL = strataUsageURL
         self.tokenUsageLoader = tokenUsageLoader
         self.balanceSeriesLoader = balanceSeriesLoader
         self.activityStatusLoader = activityStatusLoader
@@ -331,6 +337,7 @@ public final class QuotaStore {
         self.hasLoaded = true
         self.snapshots = snaps
         self.summary = SystemHealthSummary.compute(from: snaps)
+        await reloadStrataUsage()
         if let historyRecorder {
             await historyRecorder(snaps)
         }
@@ -366,4 +373,22 @@ public final class QuotaStore {
         await reloadRecentEvents()
     }
 
+    private func reloadStrataUsage() async {
+        guard let strataUsageURL else { return }
+        strataUsageReadSerial += 1
+        let serial = strataUsageReadSerial
+        let read = await Task.detached(priority: .utility) {
+            StrataUsageReport.read(from: strataUsageURL, now: Date())
+        }.value
+        guard serial == strataUsageReadSerial, !Task.isCancelled else { return }
+        switch read {
+        case .missing:
+            strataUsageReadFailed = strataUsage != nil
+        case .failed:
+            strataUsageReadFailed = true
+        case .report(let report):
+            strataUsage = report
+            strataUsageReadFailed = false
+        }
+    }
 }

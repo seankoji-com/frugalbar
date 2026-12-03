@@ -548,18 +548,13 @@ public struct GlancePresentation: Equatable, Sendable {
 
     /// The return a hint may promise: the soonest published one still ahead,
     /// from a current reading. A stale pool's reset is the schedule of a poll
-    /// that has since failed, so it is not offered as the next return (the
-    /// menu bar's "next …" and the popover's "Back soonest" both read this).
+    /// that has since failed, so the menu bar omits it from the return hint.
     static func soonestReturn(_ backSoon: [ReturnEntry], now: Date) -> ReturnEntry? {
         backSoon.first { !$0.pool.isStale && ($0.pool.returnsAt ?? .distantPast) > now }
     }
 
-    /// - Parameter format: how a countdown is printed. The menu bar keeps its
-    ///   own unit (`countdown`, days from 48h); the popover's Use-now line
-    ///   passes Subscriptions' compact one, so it agrees with the rows below it.
-    static func menuTitle(ranking: [Pick], pools: [Pool], backSoon: [ReturnEntry], now: Date,
-                          hasWallet: Bool = true,
-                          format: (Date, Date) -> String = { countdown($0, now: $1) }) -> MenuTitle {
+    private static func menuTitle(ranking: [Pick], pools: [Pool], backSoon: [ReturnEntry], now: Date,
+                                  hasWallet: Bool) -> MenuTitle {
         if let pick = ranking.first {
             let who = pick.pool.accountTag ?? pick.pool.name
             // % used, as the popover's bars print it (owner, 24 Nov 2026), and
@@ -567,7 +562,7 @@ public struct GlancePresentation: Equatable, Sendable {
             // The spoken label keeps the reason's "% left", which names its
             // direction.
             let used = pick.binding.used.map { "\(usedPercentText($0)) \(pick.binding.bar.label) used" }
-            let reset = pick.binding.bar.resetsAt.map { format($0, now) }
+            let reset = pick.binding.bar.resetsAt.map { countdown($0, now: now) }
             // A bonus pick says so: starting a job there spends a bonus
             // allowance that expires, not a plan that resets.
             let onBonus = pick.binding.bar.allowanceRole == .bonus ? "on bonus" : nil
@@ -577,7 +572,7 @@ public struct GlancePresentation: Equatable, Sendable {
             return MenuTitle(vendor: pick.pool.snapshot.vendorId, text: text,
                              tone: pick.isCaveat ? .caveat : .normal, spoken: spoken)
         }
-        let next = soonestReturn(backSoon, now: now).map { format($0.pool.returnsAt!, now) }
+        let next = soonestReturn(backSoon, now: now).flatMap { $0.pool.returnsAt }.map { countdown($0, now: now) }
         // A published reset that has passed with no reading since: the return
         // is owed, not unpublished.
         let resetPassed = backSoon.contains {

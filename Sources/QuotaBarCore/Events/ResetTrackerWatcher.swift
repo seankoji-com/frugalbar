@@ -4,10 +4,10 @@ import Foundation
 ///
 /// No vendor publishes its bonus resets anywhere a program can read: they are
 /// announced on X by the people who run the product. These trackers keep a
-/// curated, dated record of each announcement, with a link to the post. Both
+/// curated, dated record of each announcement, with a link to the post. They
 /// are third-party, so every event they produce says so in its caption.
 ///
-/// Only resets that already happened are read. Both trackers also publish
+/// Only resets that already happened are read. Trackers may also publish
 /// forecasts and "reset expected" windows; those are guesses about the future
 /// and are never decoded.
 public struct ResetTracker: Sendable, Equatable {
@@ -18,6 +18,8 @@ public struct ResetTracker: Sendable, Equatable {
         case claudeResets
         /// whenreset.dev: `events[]` with `landedAt` and the posts behind it.
         case whenReset
+        /// resetwhen.com: verified Antigravity full resets with their original posts.
+        case resetWhenAntigravity
     }
 
     /// Short stable identifier, persisted in the event source
@@ -61,6 +63,12 @@ public struct ResetTracker: Sendable, Equatable {
             host: "whenreset.dev",
             vendors: [.grok],
             format: .whenReset),
+        ResetTracker(
+            name: "resetwhen-antigravity",
+            url: URL(string: "https://resetwhen.com/api/resets")!,
+            host: "resetwhen.com",
+            vendors: [.gemini],
+            format: .resetWhenAntigravity),
     ]
 
     public static func named(_ name: String) -> ResetTracker? {
@@ -183,6 +191,7 @@ public struct ResetTrackerWatcher: Sendable {
         let product: String
         switch reset.vendorId {
         case .openai: product = "Codex"
+        case .gemini: product = "Antigravity Gemini"
         default:      product = reset.vendorId.displayName
         }
         let kind = reset.isBanked ? "banked reset" : "reset"
@@ -219,6 +228,7 @@ public struct ResetTrackerWatcher: Sendable {
         switch format {
         case .claudeResets: parseClaudeResets(data)
         case .whenReset:    parseWhenReset(data)
+        case .resetWhenAntigravity: parseResetWhenAntigravity(data)
         }
     }
 
@@ -318,6 +328,57 @@ public struct ResetTrackerWatcher: Sendable {
                 url: post?.url.flatMap(URL.init(string:)),
                 usableUntil: nil
             )
+        }
+    }
+
+    private struct ResetWhenAntigravityPayload: Decodable {
+        struct Event: Decodable {
+            let product: String
+            let models: [String]
+            let tiers: [String]?
+            let verified: Bool
+            let eventType: String
+            let occurredAt: String
+            let tweetId: String
+            let sourceUrl: String
+        }
+
+        struct Entry: Decodable {
+            let event: Event?
+
+            init(from decoder: Decoder) throws {
+                event = try? Event(from: decoder)
+            }
+        }
+
+        let events: [Entry]
+    }
+
+    private static func parseResetWhenAntigravity(_ data: Data) -> [LandedReset]? {
+        guard let payload = try? JSONDecoder().decode(ResetWhenAntigravityPayload.self, from: data) else { return nil }
+        return payload.events.compactMap { entry in
+            guard let event = entry.event,
+                  event.product == "antigravity", event.verified, event.eventType == "full_reset",
+                  event.models.contains("gemini") || event.models.contains("all"),
+                  let landed = parseDate(event.occurredAt),
+                  let post = URL(string: event.sourceUrl),
+                  let host = post.host(), ["x.com", "twitter.com"].contains(host.lowercased()),
+                  post.scheme == "https", post.user() == nil, post.password() == nil, post.port == nil,
+                  let postID = UInt64(event.tweetId), postID > 0, String(postID) == event.tweetId,
+                  post.pathComponents.count == 4,
+                  post.pathComponents[2] == "status", post.pathComponents[3] == event.tweetId
+            else { return nil }
+
+            let tiers = Set(event.tiers ?? [])
+            let scope = switch tiers {
+            case ["all"]: "all"
+            case ["ai-pro", "ai-ultra"]: "Google AI Pro and Ultra"
+            case ["ai-pro"]: "Google AI Pro"
+            case ["ai-ultra"]: "Google AI Ultra"
+            default: nil as String?
+            }
+            return LandedReset(postId: event.tweetId, vendorId: .gemini, landedAt: landed,
+                               isBanked: false, scope: scope, note: nil, url: post, usableUntil: nil)
         }
     }
 

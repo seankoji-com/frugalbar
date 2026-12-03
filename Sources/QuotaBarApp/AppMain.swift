@@ -110,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return nil
                 }
             },
+            strataUsageURL: QuotaHistoryStore.databaseURL(filename: "strata-usage.json"),
             tokenUsageLoader: { since, until, bucketSeconds, anchor in
                 do {
                     return try await hStore.fetchTokenUsage(
