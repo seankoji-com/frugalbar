@@ -4,6 +4,7 @@ The popover charts six hours of complete 15-minute intervals. Switch between
 tokens, requests and cache rate. The dotted line marks the peak for the selected
 metric. Cache rate is cached input tokens divided by total input tokens. An
 interval with missing token data or no cache-rate denominator leaves a gap.
+Late-arriving spend records can update earlier intervals on the next export.
 Select the Strata heading for the seven-day route breakdown in History → Tokens.
 Both views read `~/Library/Application Support/FrugalBar/strata-usage.json`.
 

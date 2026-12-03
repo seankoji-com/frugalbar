@@ -81,9 +81,11 @@ struct StrataUsageChart: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(metric.rawValue), 15-minute intervals from \(chart.start.formatted(timeStyle)) to \(chart.end.formatted(timeStyle))")
-            .accessibilityValue("Peak \(metric.format(peak))")
+            .accessibilityValue("Peak \(metric.format(peak)). Latest interval \(intervalCaption(values.count - 1, value: values.last ?? nil))")
         } else {
-            Text("\(metric.rawValue) unavailable for these intervals")
+            Text(chart.buckets.allSatisfy { $0.requests == 0 }
+                 ? "No requests in these intervals"
+                 : "\(metric.rawValue) unavailable for these intervals")
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.onSurfaceVariant)
                 .frame(height: plotHeight + 14, alignment: .center)
@@ -189,7 +191,8 @@ struct StrataUsageChart: View {
         case .requests: value == 1 ? " request" : " requests"
         case .cacheRate: " cached"
         }
-        let count = value.map { metric.format($0) + unit } ?? "Unavailable"
+        let count = value.map { metric.format($0) + unit }
+            ?? (chart.buckets[index].requests == 0 ? "No requests" : "Unavailable")
         return "\(start.formatted(timeStyle))–\(end.formatted(timeStyle)) · \(count)"
     }
 }

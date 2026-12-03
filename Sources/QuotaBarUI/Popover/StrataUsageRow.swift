@@ -40,7 +40,7 @@ struct StrataUsageRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Opens recorded Strata usage in History")
-                .help("Export window ends \(chart.end.formatted(date: .abbreviated, time: .shortened))")
+                .help("Chart ends \(chart.end.formatted(date: .abbreviated, time: .shortened))")
                 Spacer(minLength: 0)
                 Picker("Strata usage metric", selection: $metric) {
                     ForEach(StrataUsageMetric.allCases) { metric in
