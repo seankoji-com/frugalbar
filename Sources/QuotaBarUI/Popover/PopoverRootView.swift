@@ -283,7 +283,7 @@ public struct PopoverRootView: View {
                 }
             }
             if store.strataUsage != nil || store.strataUsageReadFailed {
-                StrataUsageRow(report: store.strataUsage, readFailed: store.strataUsageReadFailed)
+                StrataUsageRow(report: store.strataUsage, readFailed: store.strataUsageReadFailed, now: now)
             }
             if let resetNews = store.resetNews {
                 ResetNewsSection(state: resetNews, now: now)

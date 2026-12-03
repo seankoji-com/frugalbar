@@ -4,6 +4,7 @@ import QuotaBarCore
 struct StrataUsageRow: View {
     let report: StrataUsageReport?
     let readFailed: Bool
+    let now: Date
     var openHistory: () -> Void = { HistoryWindow.show(tab: .tokens) }
 
     var body: some View {
@@ -20,7 +21,7 @@ struct StrataUsageRow: View {
                             .foregroundStyle(Theme.onSurface)
                         Text(exportCaption)
                             .font(.system(size: 10.5))
-                            .foregroundStyle(readFailed ? Theme.error : Theme.onSurfaceVariant)
+                            .foregroundStyle(captionColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -52,6 +53,16 @@ struct StrataUsageRow: View {
         }
     }
 
+    // The exporter runs hourly. Allow one missed run before flagging its age.
+    private var exportIsOld: Bool {
+        report.map { now.timeIntervalSince($0.generatedAt) >= 2 * 3600 } ?? false
+    }
+
+    private var captionColor: Color {
+        if readFailed { return Theme.error }
+        return exportIsOld ? Theme.tertiary : Theme.onSurfaceVariant
+    }
+
     private var exportCaption: String {
         guard let report else { return "Couldn’t read the usage export" }
         let end = report.windowEnd.formatted(date: .abbreviated, time: .shortened)
@@ -62,7 +73,8 @@ struct StrataUsageRow: View {
             let start = report.windowStart.formatted(date: .abbreviated, time: .shortened)
             period = "\(start) – \(end)"
         }
-        return readFailed ? "Last reading · \(period)" : period
+        if readFailed { return "Last reading · \(period)" }
+        return exportIsOld ? "Older export · \(period)" : period
     }
 
     private func requestsText(_ report: StrataUsageReport) -> String {

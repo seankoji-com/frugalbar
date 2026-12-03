@@ -33,6 +33,10 @@ struct UXRenderTests {
         for label in ["Recorded Strata usage", "Last reading", "Unverified", "Unknown"] {
             #expect(words.contains { $0.contains(label) })
         }
+        try await save(StrataUsageRow(report: report, readFailed: false,
+                                     now: report.generatedAt.addingTimeInterval(2 * 3600)).frame(width: 396),
+                       name: "strata-older-export", directory: directory, light: true)
+        #expect(try renderedText("strata-older-export", directory: directory).contains { $0.contains("Older export") })
 
         let exportURL = directory.appendingPathComponent("strata-usage-fixture.json")
         try export.write(to: exportURL)

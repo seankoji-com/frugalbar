@@ -581,10 +581,10 @@ in light mode, so the tint stays on the glyph, wash and border.
 `ActivityEvidenceRenderer` still renders dark on purpose: its images are
 evidence that has to match between runs.
 
-**The glance.** The popover answers "which pool do I use now, and when do the
-spent ones come back?" (owner, 23 Nov 2026). The 420pt popover shows
-Subscriptions (the provider grid, titled so on 24 Nov 2026), Wallet and a
-footer. Subscriptions expands one group at a time, drawn as one bordered card
+**The glance.** The menu bar recommends a pool. The popover starts with the
+Subscriptions grid and its per-pool reset times (owner, 3 Dec 2026). It also
+shows Wallet, recorded Strata usage when available, and Reset News.
+Subscriptions expands one group at a time, drawn as one bordered card
 on a lighter surface holding the group's row and its accounts (owner, 2 Dec
 2026: the earlier tint was a grey too close to the popover's to read as a
 group). The card is neutral, not the vendor's colour, because the rails carry
@@ -839,7 +839,7 @@ and into the grid pool's windows; a used share is `GlancePresentation.usedPercen
 (never "100%" under the spent threshold, "<1%" for a sliver); a countdown that
 has passed is "due", never "now". Each of these was once derived locally and
 drifted, one surface per review round, until it was moved to one place.
-A return hint ("Back soonest", the menu bar's "next …") is
+A return hint (the menu bar's "next …") is
 `GlancePresentation.soonestReturn`: never a stale pool's old reset, and never
 for an account blocked on its badge whose block nothing dates: its windows'
 resets say when each window turns over, not when the block lifts, so its return

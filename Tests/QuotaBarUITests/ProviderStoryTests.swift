@@ -24,7 +24,7 @@ struct ProviderStoryTests {
     @Test("a fast-draining pool's story gives its pace and a labelled run-out, in one time unit")
     func aheadOfPace() throws {
         let s = try story("Gemini · Account 1")
-        #expect(s.standing == "Ranked 6th in Use now")
+        #expect(s.standing == "Ranked 6th among usable pools")
         #expect(s.lines.contains { $0.text == "You've used 73% of the weekly allowance in 2d; 29% of the window has gone." })
         #expect(s.lines.contains { $0.text.hasPrefix("That's 2.6× an even pace") && $0.tone == .caution })
         let runOut = try #require(s.lines.first { $0.symbol == "hourglass" })
