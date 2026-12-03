@@ -61,7 +61,7 @@ The vendor menu lists the providers that have token data, and the range picker o
 
 | Filter | Layout | Options | Default |
 |---|---|---|---|
-| Pool | Story | The menu bar's recommended pool or a pinned pool | Recommended pool |
+| Pool | Story | The menu bar's recommended pool or a pinned pool | Top pick |
 | Subscriptions | Tokens | All, or any subset of providers with token data. Ticking every provider is stored as "all", so a provider you add later appears automatically | All |
 | Range | Tokens | 24h, 7d, 30d | 24h |
 
