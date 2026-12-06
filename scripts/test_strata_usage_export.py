@@ -42,6 +42,50 @@ class StrataUsageExportTests(unittest.TestCase):
         self.assertFalse(usable(dict(chart, end="2026-12-02T11:45:00Z")))
         self.assertFalse(usable(dict(chart, buckets=[dict(measured, cachedInputTokens=61)] + [empty] * 23)))
 
+    def test_chart_routing_split_must_fit_inside_the_interval_total(self):
+        empty = {"requests": 0, "localRequests": 0, "tokens": 0, "inputTokens": None, "cachedInputTokens": None}
+        measured = {"requests": 4, "localRequests": 3, "tokens": 80, "inputTokens": 60, "cachedInputTokens": 0}
+        older = {key: value for key, value in measured.items() if key != "localRequests"}
+
+        def usable(first):
+            chart = {"end": REPORT["windowEnd"], "buckets": [first] + [empty] * 23}
+            return exporter.usable_report(json.dumps(dict(REPORT, chart=chart)).encode(), NOW)
+
+        self.assertTrue(usable(measured))
+        self.assertTrue(usable(dict(measured, localRequests=0)))
+        self.assertTrue(usable(dict(measured, localRequests=4)))
+        self.assertTrue(usable(older))  # An exporter predating the split stays valid.
+        self.assertFalse(usable(dict(measured, localRequests=5)))
+        self.assertFalse(usable(dict(measured, localRequests=-1)))
+        self.assertFalse(usable(dict(measured, localRequests=1.5)))
+        self.assertFalse(usable(dict(measured, localRequests=True)))
+        self.assertFalse(usable(dict(empty, localRequests=1)))
+
+    def test_chart_token_split_must_fit_the_total_and_the_request_split(self):
+        empty = {"requests": 0, "localRequests": 0, "tokens": 0, "localTokens": 0,
+                 "inputTokens": None, "cachedInputTokens": None}
+        measured = {"requests": 4, "localRequests": 3, "tokens": 130, "localTokens": 100,
+                    "inputTokens": 100, "cachedInputTokens": 0}
+        uncounted = {"requests": 4, "localRequests": 3, "tokens": None, "localTokens": None,
+                     "inputTokens": None, "cachedInputTokens": None}
+
+        def usable(first):
+            chart = {"end": REPORT["windowEnd"], "buckets": [first] + [empty] * 23}
+            return exporter.usable_report(json.dumps(dict(REPORT, chart=chart)).encode(), NOW)
+
+        self.assertTrue(usable(measured))
+        self.assertTrue(usable({k: v for k, v in measured.items() if k != "localTokens"}))
+        self.assertTrue(usable(uncounted))
+        self.assertFalse(usable(dict(measured, localTokens=131)))
+        self.assertFalse(usable(dict(measured, localTokens=-1)))
+        self.assertFalse(usable(dict(measured, localTokens=1.5)))
+        self.assertFalse(usable(dict(uncounted, localTokens=5)))
+        self.assertFalse(usable(dict(measured, localRequests=0)))
+        self.assertFalse(usable(dict(measured, localRequests=4)))
+        # Every counted request carries tokens, so a side with requests cannot have none.
+        self.assertFalse(usable(dict(measured, localTokens=0)))
+        self.assertFalse(usable(dict(measured, localTokens=130)))
+
     def test_only_the_expected_serving_deployment_is_accepted(self):
         self.assertTrue(exporter.usable_report(RAW, NOW))
         fallback = RAW.replace(b"strata-review-flash", b"opencode-go-delta-review-flash")
