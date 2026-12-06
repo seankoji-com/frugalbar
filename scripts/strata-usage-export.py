@@ -15,7 +15,10 @@ from pathlib import Path
 
 LABEL = "com.seankoji.frugalbar.strata-usage"
 SQL_NAME = "strata-usage.sql"
-MAX_REPORT_BYTES = 16_384
+# A route lists every deployment that served it, so the report grows with the
+# gateway's fallback chain (about 7 KB with 24 rows when measured). Keep in step
+# with StrataUsageReport.maximumBytes.
+MAX_REPORT_BYTES = 65_536
 SSH_TARGETS = (("nas", "/usr/local/bin/docker"), ("mint", "docker"))
 # Gateway routes the SQL reads. A route can be served by several deployments.
 # Keep in step with the `model_group IN` list in strata-usage.sql and
@@ -25,7 +28,6 @@ ROUTES = frozenset({
 })
 LOCAL_DEPLOYMENT = "local-flash-next"
 LOCAL_DEPLOYMENT_PREFIX = "strata-"
-MAX_DEPLOYMENT_LENGTH = 128
 
 
 def served_locally(deployment):
@@ -104,7 +106,7 @@ def usable_report(raw, now):
             route = row["requested"]
             deployment = row["servedBy"]
             if (route not in ROUTES or type(deployment) is not str
-                    or not 0 < len(deployment) <= MAX_DEPLOYMENT_LENGTH
+                    or not deployment
                     or (route, deployment) in seen):
                 return False
             seen.add((route, deployment))

@@ -135,7 +135,13 @@ struct StrataUsageReportTests {
 
         #expect(decode(local + "," + local) == nil)
         #expect(decode(row("review-flash", "")) == nil)
-        #expect(decode(row("review-flash", String(repeating: "x", count: 129))) == nil)
+        // A long deployment id is data, not a defect.
+        #expect(decode(row("review-flash", String(repeating: "x", count: 200))) != nil)
+        // A large fallback chain still reads: well past the old 16 KB cap, inside the new one.
+        let many = (0..<120).map { row("review-flash", "offload-deployment-\($0)-review-flash") }
+        #expect(decode(many.joined(separator: ",")) != nil)
+        let tooMany = (0..<400).map { row("review-free", "offload-deployment-\($0)-" + String(repeating: "y", count: 200)) }
+        #expect(decode(tooMany.joined(separator: ",")) == nil)
         #expect(decode(row("another-route", "strata-another-route")) == nil)
         #expect(!StrataUsageReport.isLocalDeployment("xstrata-review-flash"))
         #expect(!StrataUsageReport.isLocalDeployment("Strata-review-flash"))

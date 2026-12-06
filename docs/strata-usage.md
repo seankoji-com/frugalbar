@@ -7,10 +7,13 @@ input tokens. An interval with missing token data or no cache-rate denominator
 leaves a gap.
 
 Tokens and requests are stacked areas. The top edge is the total, and it is
-split into what Qwen4 served and what was offloaded to DSF, for example when a
+split into what Qwen4 served and what was offloaded, for example when a
 request's context is too large or Qwen4 is busy. Qwen4 is every `strata-*`
 deployment, whichever route requested it, plus the `local-flash-next`
 deployment. Any other deployment on the same routes counts as an offload. The
+chart and its legend label that side "DSF", but the export does not say which
+provider served it: it can be OpenCode Go, OpenDesign, CommandCode, OpenRouter
+or another fallback. The
 legend beside the chart gives each side's share of
 the six hours. The export records which deployment served each request, not why
 it was offloaded. An interval whose tokens were not all counted has no token

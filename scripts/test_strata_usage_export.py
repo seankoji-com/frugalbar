@@ -118,8 +118,14 @@ class StrataUsageExportTests(unittest.TestCase):
         # A route is identified with its deployment, so only the same pair twice is a duplicate.
         self.assertFalse(usable(review, review))
         self.assertFalse(usable(row("review-flash", ""), review))
-        self.assertFalse(usable(row("review-flash", "x" * (exporter.MAX_DEPLOYMENT_LENGTH + 1))))
         self.assertFalse(usable(dict(review, servedBy=None)))
+        # A long deployment id, or many of them, is real data and must not stop the export;
+        # only the report's byte cap bounds it.
+        self.assertTrue(usable(row("review-flash", "x" * 200)))
+        many = [row("review-flash", f"offload-deployment-{n:03}-review-flash") for n in range(120)]
+        self.assertTrue(usable(*many))
+        self.assertFalse(usable(*many, *[row("review-free", f"offload-deployment-{n:04}-" + "y" * 200)
+                                         for n in range(300)]))
         self.assertFalse(usable(row("another-route", "strata-another-route")))
         self.assertFalse(exporter.usable_report(RAW.replace(b"null", b"0"), NOW))
         self.assertFalse(exporter.usable_report(RAW, datetime(2026, 12, 2, 11, tzinfo=timezone.utc)))
@@ -137,11 +143,18 @@ class StrataUsageExportTests(unittest.TestCase):
         self.assertIsNotNone(known)
         self.assertEqual(set(re.findall(r'"([^"]+)"', known.group(1))), set(exporter.ROUTES))
 
-        self.assertIn(f"left(deployment, {len(exporter.LOCAL_DEPLOYMENT_PREFIX)}) = '{exporter.LOCAL_DEPLOYMENT_PREFIX}'", sql)
-        self.assertIn(f"deployment = '{exporter.LOCAL_DEPLOYMENT}') AS served_locally", sql)
-        self.assertIn(f'localDeploymentPrefix = "{exporter.LOCAL_DEPLOYMENT_PREFIX}"', swift)
+        # The whole predicate, not its two comparisons: turning the OR into an AND would put
+        # every request on the offload side while each fragment still appeared in the file.
+        prefix = exporter.LOCAL_DEPLOYMENT_PREFIX
+        predicate = (f"(left(deployment, {len(prefix)}) = '{prefix}' "
+                     f"OR deployment = '{exporter.LOCAL_DEPLOYMENT}') AS served_locally")
+        self.assertIn(predicate, re.sub(r"\s+", " ", sql))
+        self.assertEqual(len(re.findall(r"AS served_locally", sql)), 1)
+        self.assertIn(f'localDeploymentPrefix = "{prefix}"', swift)
         self.assertIn(f'localDeployment = "{exporter.LOCAL_DEPLOYMENT}"', swift)
-        self.assertIn(f"maximumDeploymentLength = {exporter.MAX_DEPLOYMENT_LENGTH}", swift)
+        cap = re.search(r"maximumBytes = ([0-9_]+)", swift)
+        self.assertIsNotNone(cap)
+        self.assertEqual(int(cap.group(1).replace("_", "")), exporter.MAX_REPORT_BYTES)
 
     def test_standby_is_skipped_and_the_primary_supplies_the_export(self):
         hosts = []

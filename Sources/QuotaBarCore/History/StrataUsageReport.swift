@@ -173,7 +173,6 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
     ]
     static let localDeploymentPrefix = "strata-"
     static let localDeployment = "local-flash-next"
-    static let maximumDeploymentLength = 128
 
     /// Every `strata-*` deployment, and the `local-flash-next` route's own deployment,
     /// is Qwen4. Any other deployment on a known route is an offload. The export
@@ -182,7 +181,10 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
         deployment == localDeployment || deployment.hasPrefix(localDeploymentPrefix)
     }
 
-    private static let maximumBytes = 16_384
+    /// A route now lists every deployment that served it, so the report grows with the
+    /// gateway's fallback chain. The live export was about 7 KB with 24 rows. Keep in
+    /// step with `MAX_REPORT_BYTES` in `scripts/strata-usage-export.py`.
+    static let maximumBytes = 65_536
 
     public var requests: Int64? { total(routes.map { $0.requests }) }
     public var inputTokens: Int64? { total(routes.map(\.inputTokens)) }
@@ -213,7 +215,7 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
               report.chart?.isValid(windowStart: report.windowStart, windowEnd: report.windowEnd) ?? true,
               report.routes.allSatisfy({ route in
                   knownRoutes.contains(route.requested)
-                      && !route.servedBy.isEmpty && route.servedBy.count <= maximumDeploymentLength
+                      && !route.servedBy.isEmpty
                       && route.requests > 0
                       && (route.inputTokens.map { $0 > 0 } ?? true)
                       && (route.outputTokens.map { $0 > 0 } ?? true)
