@@ -42,6 +42,23 @@ def usable_chart(chart, window_start, window_end):
         tokens = bucket["tokens"]
         prompt = bucket["inputTokens"]
         cached = bucket["cachedInputTokens"]
+        # Absent in exports from before the local/offload split: unknown, not 0.
+        local = bucket.get("localRequests")
+        if local is not None and (type(local) is not int or type(requests) is not int
+                                  or not 0 <= local <= requests):
+            return False
+        local_tokens = bucket.get("localTokens")
+        if local_tokens is not None:
+            if (type(local_tokens) is not int or type(tokens) is not int
+                    or not 0 <= local_tokens <= tokens):
+                return False
+            # Tokens come from requests, and only requests that carried both input and
+            # output tokens are counted, so the token split must agree with the request
+            # split in both directions: no local requests <=> no local tokens, and no
+            # offloaded requests <=> no offloaded tokens.
+            if local is not None and ((local == 0) != (local_tokens == 0)
+                                      or (local == requests) != (local_tokens == tokens)):
+                return False
         if type(requests) is int and requests == 0:
             if type(tokens) is not int or tokens != 0 or prompt is not None or cached is not None:
                 return False

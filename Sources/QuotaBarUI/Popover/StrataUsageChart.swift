@@ -8,6 +8,9 @@ enum StrataUsageMetric: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    /// Tokens and requests are drawn as a stacked area of Qwen4 and DSF
+    /// (`QwenStackedAreaChart`) when the export carries the split. This line
+    /// chart draws what is left: cache rate, and totals from an older export.
     var tint: Color {
         switch self {
         case .tokens: Theme.primary
@@ -29,6 +32,31 @@ enum StrataUsageMetric: String, CaseIterable, Identifiable {
         if compact { return value.formatted(.number.notation(.compactName).precision(.fractionLength(0...1))) }
         return value.formatted(.number.precision(.fractionLength(0)))
     }
+}
+
+extension StrataUsageReport.Chart {
+    /// Interval boundaries, counted from the chart's start, that fall on a local :00 or
+    /// :30. The chart ends on a 15-minute boundary, so these are every other boundary,
+    /// but which ones depends on where it ends, and on the zone for a quarter-hour offset.
+    func halfHourBoundaries(calendar: Calendar = .current) -> [Int] {
+        (1..<buckets.count).filter { index in
+            let boundary = start.addingTimeInterval(Double(index) * Self.bucketDuration)
+            return calendar.component(.minute, from: boundary) % 30 == 0
+        }
+    }
+}
+
+/// Faint vertical rules at each half hour, behind the data. They share the time axis's
+/// boundaries, so a rule sits under the label that names its time.
+func drawHalfHourMarkers(in context: GraphicsContext, chart: StrataUsageReport.Chart, size: CGSize, base: CGFloat) {
+    let width = size.width / Double(chart.buckets.count)
+    var rules = Path()
+    for boundary in chart.halfHourBoundaries() {
+        let x = Double(boundary) * width
+        rules.move(to: CGPoint(x: x, y: 0))
+        rules.addLine(to: CGPoint(x: x, y: base))
+    }
+    context.stroke(rules, with: .color(Theme.outlineVariant.opacity(0.5)), lineWidth: 0.5)
 }
 
 struct StrataUsageChart: View {
@@ -89,7 +117,9 @@ struct StrataUsageChart: View {
     private func timeAxis(width: CGFloat) -> some View {
         ZStack {
             let count = chart.buckets.count
-            ForEach(0...3, id: \.self) { index in
+            // Two 9pt time labels need about 67pt between thirds: a narrower plot keeps
+            // the first and last, and drops the two between them.
+            ForEach(width >= 200 ? [0, 1, 2, 3] : [0, 3], id: \.self) { index in
                 let boundary = index * count / 3
                 let label = Text(boundaryTime(boundary).formatted(timeStyle)).fixedSize()
                 if boundary == 0 || boundary == count {
@@ -107,6 +137,7 @@ struct StrataUsageChart: View {
     private func plot(values: [Double?], peak: Double, scale: Double, width: CGFloat) -> some View {
         Canvas { context, size in
             let base = size.height - 2
+            drawHalfHourMarkers(in: context, chart: chart, size: size, base: base)
             let groups = segments(values: values, scale: scale, size: size)
             for group in groups {
                 guard let first = group.first, let last = group.last else { continue }

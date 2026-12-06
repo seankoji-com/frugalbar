@@ -17,13 +17,53 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
             public let tokens: Int64?
             public let inputTokens: Int64?
             public let cachedInputTokens: Int64?
+            /// Requests the local deployment (Qwen4) served. The rest of `requests`
+            /// were served by an offload deployment. Absent in exports written
+            /// before the exporter split them, which is "unknown", never 0.
+            public let localRequests: Int64?
+            /// Tokens (input plus output) of the requests the local deployment served.
+            /// Present only when `tokens` is, because a total that skipped a null
+            /// counter cannot be split. Absent in older exports: unknown, never 0.
+            public let localTokens: Int64?
+
+            /// Tokens served away from the local deployment.
+            public var offloadedTokens: Int64? {
+                guard let tokens, let localTokens else { return nil }
+                return tokens - localTokens
+            }
 
             public var cacheRate: Double? {
                 guard let inputTokens, inputTokens > 0, let cachedInputTokens else { return nil }
                 return Double(cachedInputTokens) / Double(inputTokens)
             }
 
+            /// Requests served away from the local deployment, or nil when the
+            /// export did not say how the interval split.
+            public var offloadedRequests: Int64? {
+                localRequests.map { requests - $0 }
+            }
+
+            /// The local deployment's share of this interval's requests. Nil for an
+            /// empty interval (no denominator) and for an export without the split.
+            public var localShare: Double? {
+                guard requests > 0, let localRequests else { return nil }
+                return Double(localRequests) / Double(requests)
+            }
+
             fileprivate var isValid: Bool {
+                guard localRequests.map({ $0 >= 0 && $0 <= requests }) ?? true else { return false }
+                if let localTokens {
+                    guard let tokens, localTokens >= 0, localTokens <= tokens else { return false }
+                    // Tokens can only come from requests, and the exporter only counts a
+                    // request that carried both input and output tokens. So no local requests
+                    // means no local tokens, any local request means some, no offloaded
+                    // requests means every token was local, and any offloaded one means some
+                    // were not.
+                    if let localRequests {
+                        if (localRequests == 0) != (localTokens == 0) { return false }
+                        if (localRequests == requests) != (localTokens == tokens) { return false }
+                    }
+                }
                 if requests == 0 {
                     return tokens == 0 && inputTokens == nil && cachedInputTokens == nil
                 }
@@ -42,6 +82,59 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
 
         public var start: Date {
             end.addingTimeInterval(-Self.bucketDuration * Double(Self.bucketCount))
+        }
+
+        /// Local and offloaded request totals across the chart, only when every
+        /// interval published its split. One missing interval would understate a
+        /// side, so a partial export reports no split at all.
+        public var routingTotals: (local: Int64, offloaded: Int64)? {
+            var local: Int64 = 0
+            var offloaded: Int64 = 0
+            for bucket in buckets {
+                guard let bucketLocal = bucket.localRequests, let bucketOffloaded = bucket.offloadedRequests else {
+                    return nil
+                }
+                // A hostile or corrupt export must not trap the popover on overflow.
+                let (nextLocal, localOverflow) = local.addingReportingOverflow(bucketLocal)
+                let (nextOffloaded, offloadedOverflow) = offloaded.addingReportingOverflow(bucketOffloaded)
+                guard !localOverflow, !offloadedOverflow else { return nil }
+                local = nextLocal
+                offloaded = nextOffloaded
+            }
+            // Callers divide by local + offloaded.
+            guard !local.addingReportingOverflow(offloaded).overflow else { return nil }
+            return (local, offloaded)
+        }
+
+        /// True when any interval published its request split.
+        public var hasRequestSplit: Bool {
+            buckets.contains { $0.localRequests != nil }
+        }
+
+        /// True when any interval published its token split. A chart without one
+        /// can only draw total tokens.
+        public var hasTokenSplit: Bool {
+            buckets.contains { $0.localTokens != nil }
+        }
+
+        /// Token totals by side across the chart, only when every interval measured
+        /// its tokens and published their split. An interval that could not be
+        /// counted would understate one side, so a partial chart gives no split.
+        public var tokenTotals: (local: Int64, offloaded: Int64)? {
+            var local: Int64 = 0
+            var offloaded: Int64 = 0
+            for bucket in buckets {
+                guard let bucketLocal = bucket.localTokens, let bucketOffloaded = bucket.offloadedTokens else {
+                    return nil
+                }
+                let (nextLocal, localOverflow) = local.addingReportingOverflow(bucketLocal)
+                let (nextOffloaded, offloadedOverflow) = offloaded.addingReportingOverflow(bucketOffloaded)
+                guard !localOverflow, !offloadedOverflow else { return nil }
+                local = nextLocal
+                offloaded = nextOffloaded
+            }
+            guard !local.addingReportingOverflow(offloaded).overflow else { return nil }
+            return (local, offloaded)
         }
 
         fileprivate func isValid(windowStart: Date, windowEnd: Date) -> Bool {

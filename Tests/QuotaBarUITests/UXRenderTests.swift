@@ -48,7 +48,7 @@ struct UXRenderTests {
             try await save(PopoverRootView(store: store, availableHeightProvider: { 1_100 }),
                            name: name, directory: directory, light: light)
             let popoverWords = try renderedText(name, directory: directory)
-            #expect(popoverWords.contains { $0.contains("Strata usage") })
+            #expect(popoverWords.contains { $0.contains("Qwen4") })
             #expect(popoverWords.contains { $0.contains("25 recorded requests") })
             #expect(popoverWords.contains { $0.contains("7 days to") })
             #expect(!popoverWords.contains { $0.contains("Back soonest") })
@@ -123,8 +123,12 @@ struct UXRenderTests {
             let input = requests * 2_000
             let output = index == 19 ? 68_000 : requests * 320
             let cached = index == 16 ? "null" : "\(input * (index == 13 ? 84 : 40 + index) / 100)"
+            // Qwen4 takes most traffic; busy periods and one empty-ish quarter push work to DSF.
+            let local = index == 8 || index == 13 ? requests / 3 : index == 19 ? 0 : requests - requests / 5
+            let tokens = input + output
             return """
-                {"requests":\(requests),"tokens":\(input + output),
+                {"requests":\(requests),"localRequests":\(local),"tokens":\(tokens),
+                 "localTokens":\(tokens * local / requests),
                  "inputTokens":\(input),"cachedInputTokens":\(cached)}
                 """
         }.joined(separator: ",")
@@ -136,14 +140,23 @@ struct UXRenderTests {
         let now = Date(timeIntervalSince1970: 1_796_281_320)
         let report = try #require(StrataUsageReport.decode(data, now: now))
         let chart = try #require(report.chart)
-        for width in [396.0, 300.0] {
-            let name = width == 396 ? "strata-chart-row" : "strata-chart-row-narrow"
+        // The card's real width in the popover, and a narrow one that has to stack.
+        let cardWidth = PopoverRootView.popoverWidth - 2 * Theme.edgeMargin
+        for width in [cardWidth, 300.0] {
+            let name = width == cardWidth ? "strata-chart-row" : "strata-chart-row-narrow"
             try await save(StrataUsageRow(report: report, readFailed: false, now: now).frame(width: width),
                            name: name, directory: directory, light: true)
             let row = try renderedText(name, directory: directory)
-            for label in ["Strata usage", "Tokens", "Requests", "Cache rate", "Peak"] {
+            for label in ["Qwen4", "Tokens", "Requests", "Cache rate", "Peak", "DSF"] {
                 #expect(row.contains { $0.contains(label) })
             }
+            #expect(!row.contains { $0.contains("Strata usage") })
+        }
+        for metric in [StrataUsageMetric.requests, .cacheRate] {
+            let name = "strata-chart-row-\(metric.id)"
+            try await save(StrataUsageRow(report: report, readFailed: false, now: now, initialMetric: metric)
+                .frame(width: 396), name: name, directory: directory, light: true)
+            #expect(try renderedText(name, directory: directory).contains { $0.contains("Peak") })
         }
         let exportURL = directory.appendingPathComponent("strata-chart-fixture.json")
         try data.write(to: exportURL)
@@ -155,16 +168,63 @@ struct UXRenderTests {
             try await save(PopoverRootView(store: store, availableHeightProvider: { 1_100 }),
                            name: name, directory: directory, light: light)
             let words = try renderedText(name, directory: directory)
-            for label in ["Subscriptions", "Wallet", "Strata usage", "Cache rate", "Peak"] {
+            for label in ["Subscriptions", "Wallet", "Qwen4", "Cache rate", "Peak"] {
                 #expect(words.contains { $0.contains(label) })
             }
         }
-        for metric in StrataUsageMetric.allCases {
-            let name = "strata-chart-\(metric.id)"
-            try await save(GlanceCard { StrataUsageChart(chart: chart, metric: metric).padding(12) }
-                .frame(width: 396), name: name, directory: directory)
-            let words = try renderedText(name, directory: directory)
-            #expect(words.contains { $0.contains("Peak") })
+        // Stacked areas for the metrics that carry a Qwen4 / DSF split.
+        for metric in [StrataUsageMetric.tokens, .requests] {
+            #expect(QwenStackedAreaChart.canSplit(chart, metric: metric))
+            for light in [false, true] {
+                let name = "strata-chart-\(metric.id)\(light ? "-light" : "")"
+                try await save(GlanceCard { QwenStackedAreaChart(chart: chart, metric: metric).padding(12) }
+                    .frame(width: 396), name: name, directory: directory, light: light)
+                let words = try renderedText(name, directory: directory)
+                for label in ["Qwen4", "DSF", "Peak"] {
+                    #expect(words.contains { $0.contains(label) })
+                }
+            }
+        }
+        let line = "strata-chart-\(StrataUsageMetric.cacheRate.id)"
+        try await save(GlanceCard { StrataUsageChart(chart: chart, metric: .cacheRate).padding(12) }
+            .frame(width: 396), name: line, directory: directory)
+        #expect(try renderedText(line, directory: directory).contains { $0.contains("Peak") })
+
+        // An export from before the exporter split the traffic cannot say how it routed,
+        // so the row keeps the plain totals instead of inventing a split.
+        let older = Data(String(decoding: data, as: UTF8.self)
+            .replacingOccurrences(of: #""local(Requests|Tokens)":\d+,"#, with: "", options: .regularExpression).utf8)
+        let olderReport = try #require(StrataUsageReport.decode(older, now: now))
+        let olderChart = try #require(olderReport.chart)
+        for metric in [StrataUsageMetric.tokens, .requests] {
+            #expect(!QwenStackedAreaChart.canSplit(olderChart, metric: metric))
+        }
+        try await save(StrataUsageRow(report: olderReport, readFailed: false, now: now).frame(width: 396),
+                       name: "strata-chart-row-older", directory: directory, light: true)
+        let olderWords = try renderedText("strata-chart-row-older", directory: directory)
+        #expect(olderWords.contains { $0.contains("Peak") })
+        // No legend share is invented, and the line says it covers every model.
+        #expect(!olderWords.contains { $0.range(of: #"(DSF|Qwen4)\s*(—|\d)"#, options: .regularExpression) != nil })
+        #expect(olderWords.contains { $0.contains("combined") })
+
+        // Intervals with uncounted tokens leave gaps, so a counted one stands alone as a
+        // narrow column: one served only by DSF, one split.
+        let gap = #"{"requests":2,"localRequests":1,"tokens":null,"localTokens":null,"inputTokens":null,"cachedInputTokens":null}"#
+        let onlyDSF = #"{"requests":2,"localRequests":0,"tokens":130000,"localTokens":0,"inputTokens":100000,"cachedInputTokens":null}"#
+        let mixed = #"{"requests":4,"localRequests":3,"tokens":90000,"localTokens":60000,"inputTokens":70000,"cachedInputTokens":null}"#
+        // A sliver of Qwen4-only traffic next to the 130K peak is under a point tall.
+        let sliver = #"{"requests":1,"localRequests":1,"tokens":1000,"localTokens":1000,"inputTokens":600,"cachedInputTokens":null}"#
+        let lone = (0..<24).map { $0 == 5 ? onlyDSF : $0 == 12 ? mixed : $0 == 18 ? sliver : gap }.joined(separator: ",")
+        let loneData = Data(String(decoding: data, as: UTF8.self)
+            .replacingOccurrences(of: #"(?s)"buckets":\[.*\]\}\}"#, with: #""buckets":[\#(lone)]}}"#,
+                                  options: .regularExpression).utf8)
+        let loneChart = try #require(StrataUsageReport.decode(loneData, now: now)?.chart)
+        #expect(QwenStackedAreaChart.canSplit(loneChart, metric: .tokens))
+        for light in [false, true] {
+            let name = "strata-chart-lone\(light ? "-light" : "")"
+            try await save(GlanceCard { QwenStackedAreaChart(chart: loneChart, metric: .tokens).padding(12) }
+                .frame(width: 396), name: name, directory: directory, light: light)
+            #expect(try renderedText(name, directory: directory).contains { $0.contains("Peak") })
         }
     }
 

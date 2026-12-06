@@ -1,9 +1,21 @@
 # Recorded Strata usage
 
-The popover charts six hours of complete 15-minute intervals. Switch between
-tokens, requests and cache rate. The dotted line marks the peak for the selected
-metric. Cache rate is cached input tokens divided by total input tokens. An
-interval with missing token data or no cache-rate denominator leaves a gap.
+The popover's Qwen4 card charts six hours of complete 15-minute intervals.
+Switch between tokens, requests and cache rate. The dotted line marks the peak
+for the selected metric. Cache rate is cached input tokens divided by total
+input tokens. An interval with missing token data or no cache-rate denominator
+leaves a gap.
+
+Tokens and requests are stacked areas. The top edge is the total, and it is
+split into what Qwen4 (`local-flash-next`) served and what was offloaded to DSF
+(`review-flash` and `review-free`), for example when a request's context is too
+large or Qwen4 is busy. The legend beside the chart gives each side's share of
+the six hours. The export records which deployment served each request, not why
+it was offloaded. An interval whose tokens were not all counted has no token
+split, so it leaves a gap, and the legend shows a dash rather than a partial
+share. An export written before the split carries no figures, so the chart
+draws the plain total instead of guessing. Rerun
+`frugalbar-strata-usage --install` after upgrading to pick up the new exporter.
 Late-arriving spend records can update earlier intervals on the next export.
 Select the Strata heading for the seven-day route breakdown in History → Tokens.
 Both views read `~/Library/Application Support/FrugalBar/strata-usage.json`.

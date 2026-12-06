@@ -33,6 +33,83 @@ struct StrataUsageReportTests {
         #expect(decode("", chart: chart.replacingOccurrences(of: measured + ",", with: "")) == nil)
     }
 
+    @Test func routingSplitIsMeasuredNeverInferred() throws {
+        let empty = #"{"requests":0,"localRequests":0,"tokens":0,"inputTokens":null,"cachedInputTokens":null}"#
+        let split = #"{"requests":4,"localRequests":3,"tokens":130,"inputTokens":100,"cachedInputTokens":35}"#
+        let allOffloaded = #"{"requests":2,"localRequests":0,"tokens":130,"inputTokens":100,"cachedInputTokens":null}"#
+        let legacy = #"{"requests":1,"tokens":80,"inputTokens":60,"cachedInputTokens":null}"#
+        func chart(_ first: String, _ second: String = empty) -> String {
+            #"{"end":"2026-12-02T11:00:00Z","buckets":["# + ([first, second] + Array(repeating: empty, count: 22)).joined(separator: ",") + "]}"
+        }
+
+        let decoded = try #require(decode("", chart: chart(split, allOffloaded))?.chart)
+        #expect(decoded.buckets[0].localShare == 0.75)
+        #expect(decoded.buckets[0].offloadedRequests == 1)
+        #expect(decoded.buckets[1].localShare == 0)
+        #expect(decoded.buckets[2].localShare == nil)  // No requests: no denominator, not 0% or 100%.
+        let totals = try #require(decoded.routingTotals)
+        #expect(totals.local == 3)
+        #expect(totals.offloaded == 3)
+
+        // A bucket from before the split is unknown: it must not read as all-offloaded or all-local.
+        let older = try #require(decode("", chart: chart(legacy))?.chart)
+        #expect(older.buckets[0].localShare == nil)
+        #expect(older.buckets[0].offloadedRequests == nil)
+        #expect(older.routingTotals == nil)
+
+        // One interval missing its split would understate a side, so there are no totals at all.
+        let mixed = try #require(decode("", chart: chart(split, legacy))?.chart)
+        #expect(mixed.routingTotals == nil)
+
+        #expect(decode("", chart: chart(split.replacingOccurrences(of: #""localRequests":3"#, with: #""localRequests":5"#))) == nil)
+        #expect(decode("", chart: chart(split.replacingOccurrences(of: #""localRequests":3"#, with: #""localRequests":-1"#))) == nil)
+        #expect(decode("", chart: chart(empty.replacingOccurrences(of: #""localRequests":0"#, with: #""localRequests":1"#))) == nil)
+    }
+
+    @Test func tokenSplitFitsInsideTheTotalAndAgreesWithTheRequestSplit() throws {
+        let empty = #"{"requests":0,"localRequests":0,"tokens":0,"localTokens":0,"inputTokens":null,"cachedInputTokens":null}"#
+        let split = #"{"requests":4,"localRequests":3,"tokens":130,"localTokens":100,"inputTokens":100,"cachedInputTokens":35}"#
+        let uncounted = #"{"requests":2,"localRequests":1,"tokens":null,"localTokens":null,"inputTokens":null,"cachedInputTokens":null}"#
+        func chart(_ first: String, _ second: String = empty) -> String {
+            #"{"end":"2026-12-02T11:00:00Z","buckets":["# + ([first, second] + Array(repeating: empty, count: 22)).joined(separator: ",") + "]}"
+        }
+
+        let decoded = try #require(decode("", chart: chart(split))?.chart)
+        #expect(decoded.hasTokenSplit)
+        #expect(decoded.buckets[0].offloadedTokens == 30)
+        #expect(decoded.buckets[1].offloadedTokens == 0)
+        let totals = try #require(decoded.tokenTotals)
+        #expect(totals.local == 100)
+        #expect(totals.offloaded == 30)
+
+        // An interval whose tokens were not all counted has no split, so a total across the
+        // chart would understate one side: the chart reports none rather than a partial one.
+        let partial = try #require(decode("", chart: chart(split, uncounted))?.chart)
+        #expect(partial.buckets[1].offloadedTokens == nil)
+        #expect(partial.tokenTotals == nil)
+
+        let older = split.replacingOccurrences(of: #""localTokens":100,"#, with: "")
+        // A bucket from before the split is unknown: not all-offloaded, and not all-local.
+        let legacy = try #require(decode("", chart: chart(older))?.chart)
+        #expect(legacy.buckets[0].offloadedTokens == nil)
+        #expect(legacy.tokenTotals == nil)
+
+        func rejected(_ from: String, _ to: String) -> Bool {
+            decode("", chart: chart(split.replacingOccurrences(of: from, with: to))) == nil
+        }
+        #expect(rejected(#""localTokens":100"#, #""localTokens":131"#))
+        #expect(rejected(#""localTokens":100"#, #""localTokens":-1"#))
+        #expect(rejected(#""localRequests":3"#, #""localRequests":0"#))  // No local requests, yet local tokens.
+        #expect(rejected(#""localRequests":3"#, #""localRequests":4"#))  // Nothing offloaded, yet offloaded tokens.
+        // Every counted request carries tokens, so a side with requests cannot have none.
+        #expect(rejected(#""localTokens":100"#, #""localTokens":0"#))    // Local requests, yet no local tokens.
+        #expect(rejected(#""localTokens":100"#, #""localTokens":130"#))  // Offloaded requests, yet no offloaded tokens.
+        #expect(decode("", chart: chart(older.replacingOccurrences(of: #""tokens":130,"#, with: #""tokens":null,"#)
+            .replacingOccurrences(of: #""inputTokens":100"#, with: #""inputTokens":null"#)
+            .replacingOccurrences(of: #""cachedInputTokens":35"#, with: #""cachedInputTokens":null"#)
+            .replacingOccurrences(of: #""requests":4,"#, with: #""requests":4,"localTokens":5,"#))) == nil)
+    }
+
     @Test func onlyConfirmedServingDeploymentsAreAccepted() throws {
         let local = #"{"requested":"local-flash-next","servedBy":"local-flash-next","requests":3,"inputTokens":100,"outputTokens":35}"#
         let review = #"{"requested":"review-flash","servedBy":"strata-review-flash","requests":5,"inputTokens":201,"outputTokens":48}"#

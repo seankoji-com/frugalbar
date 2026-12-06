@@ -34,6 +34,8 @@ WITH clock AS (
     SELECT date_bin('15 minutes', started, chart_end) AS bucket,
            prompt_tokens AS input_tokens,
            completion_tokens AS output_tokens,
+           -- Qwen4 is the local deployment. Every other counted deployment is an offload.
+           deployment = 'local-flash-next' AS served_locally,
            -- The proxy's response-cache flag is a different metric. Only take
            -- an explicit prompt-cache count from the provider usage metadata.
            CASE WHEN jsonb_typeof(cached) = 'number' AND cached::text ~ '^[0-9]{1,18}$'
@@ -43,11 +45,19 @@ WITH clock AS (
     WHERE started >= chart_end - INTERVAL '6 hours' AND started < chart_end
 ), chart_buckets AS (
     SELECT bucket, count(chart_spend.bucket) AS requests,
+           count(chart_spend.bucket) FILTER (WHERE served_locally) AS local_requests,
            CASE WHEN count(chart_spend.bucket) = 0 THEN 0
                 WHEN count(input_tokens) = count(chart_spend.bucket)
                  AND count(output_tokens) = count(chart_spend.bucket)
                  AND min(input_tokens) > 0 AND min(output_tokens) > 0
                 THEN sum(input_tokens) + sum(output_tokens) END AS tokens,
+           -- Only split a total that was fully counted. The local share of a complete
+           -- total is complete too, and is 0 when nothing was served locally.
+           CASE WHEN count(chart_spend.bucket) = 0 THEN 0
+                WHEN count(input_tokens) = count(chart_spend.bucket)
+                 AND count(output_tokens) = count(chart_spend.bucket)
+                 AND min(input_tokens) > 0 AND min(output_tokens) > 0
+                THEN COALESCE(sum(input_tokens + output_tokens) FILTER (WHERE served_locally), 0) END AS local_tokens,
            CASE WHEN count(input_tokens) = count(chart_spend.bucket) AND min(input_tokens) > 0
                 THEN sum(input_tokens) END AS input_tokens,
            CASE WHEN count(cached_input_tokens) = count(chart_spend.bucket) AND min(input_tokens) > 0
@@ -71,7 +81,8 @@ SELECT json_build_object(
     'chart', json_build_object(
         'end', to_char(chart_end, 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
         'buckets', (SELECT json_agg(json_build_object(
-            'requests', requests, 'tokens', tokens, 'inputTokens', input_tokens,
+            'requests', requests, 'localRequests', local_requests, 'tokens', tokens,
+            'localTokens', local_tokens, 'inputTokens', input_tokens,
             'cachedInputTokens', cached_input_tokens
         ) ORDER BY bucket) FROM chart_buckets)
     )
