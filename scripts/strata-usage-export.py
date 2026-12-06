@@ -17,11 +17,23 @@ LABEL = "com.seankoji.frugalbar.strata-usage"
 SQL_NAME = "strata-usage.sql"
 MAX_REPORT_BYTES = 16_384
 SSH_TARGETS = (("nas", "/usr/local/bin/docker"), ("mint", "docker"))
-SERVING_DEPLOYMENTS = {
-    "local-flash-next": "local-flash-next",
-    "review-flash": "strata-review-flash",
-    "review-free": "strata-review-free",
-}
+# Gateway routes the SQL reads. A route can be served by several deployments.
+# Keep in step with the `model_group IN` list in strata-usage.sql and
+# StrataUsageReport.knownRoutes; tests compare all three.
+ROUTES = frozenset({
+    "local-flash-next", "review-flash", "review-free", "hindsight-flash", "qwen4-35b-a3b",
+})
+LOCAL_DEPLOYMENT = "local-flash-next"
+LOCAL_DEPLOYMENT_PREFIX = "strata-"
+MAX_DEPLOYMENT_LENGTH = 128
+
+
+def served_locally(deployment):
+    """Qwen4 (Strata) served it. Any other deployment on a known route is an offload.
+
+    The export records which deployment served a request, never why it was offloaded.
+    """
+    return deployment == LOCAL_DEPLOYMENT or deployment.startswith(LOCAL_DEPLOYMENT_PREFIX)
 
 
 def positive_count(value):
@@ -90,9 +102,12 @@ def usable_report(raw, now):
         seen = set()
         for row in routes:
             route = row["requested"]
-            if route in seen or SERVING_DEPLOYMENTS[route] != row["servedBy"]:
+            deployment = row["servedBy"]
+            if (route not in ROUTES or type(deployment) is not str
+                    or not 0 < len(deployment) <= MAX_DEPLOYMENT_LENGTH
+                    or (route, deployment) in seen):
                 return False
-            seen.add(route)
+            seen.add((route, deployment))
             if not positive_count(row["requests"]):
                 return False
             for name in ("inputTokens", "outputTokens"):

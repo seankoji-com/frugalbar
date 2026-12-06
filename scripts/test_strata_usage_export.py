@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import plistlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -86,12 +87,61 @@ class StrataUsageExportTests(unittest.TestCase):
         self.assertFalse(usable(dict(measured, localTokens=0)))
         self.assertFalse(usable(dict(measured, localTokens=130)))
 
-    def test_only_the_expected_serving_deployment_is_accepted(self):
+    def test_every_strata_deployment_is_local_and_other_deployments_are_offloads(self):
+        for deployment in ("strata-review-flash", "strata-review-free", "strata-hindsight-flash",
+                           "strata-qwen4-35b-a3b", "local-flash-next"):
+            self.assertTrue(exporter.served_locally(deployment), deployment)
+        for deployment in ("opencode-go-delta-review-flash", "dsf-review-flash", "xstrata-review-flash",
+                           "Strata-review-flash", "strata", ""):
+            self.assertFalse(exporter.served_locally(deployment), deployment)
+
+    def test_routes_accept_every_strata_deployment_and_any_offload_beside_it(self):
+        def row(route, deployment, requests=3):
+            return {"requested": route, "servedBy": deployment, "requests": requests,
+                    "inputTokens": 100, "outputTokens": 10}
+
+        def usable(*rows):
+            return exporter.usable_report(json.dumps(dict(REPORT, routes=list(rows))).encode(), NOW)
+
+        review = row("review-flash", "strata-review-flash")
+        offload = row("review-flash", "opencode-go-delta-review-flash")
         self.assertTrue(exporter.usable_report(RAW, NOW))
-        fallback = RAW.replace(b"strata-review-flash", b"opencode-go-delta-review-flash")
-        self.assertFalse(exporter.usable_report(fallback, NOW))
+        self.assertTrue(usable(
+            row("hindsight-flash", "strata-hindsight-flash"),
+            row("qwen4-35b-a3b", "strata-qwen4-35b-a3b"),
+            row("local-flash-next", "local-flash-next"),
+            row("review-free", "strata-review-free"),
+            review, offload,
+        ))
+        # An offload deployment is a reading, not a defect; so is one route with several deployments.
+        self.assertTrue(usable(offload))
+        # A route is identified with its deployment, so only the same pair twice is a duplicate.
+        self.assertFalse(usable(review, review))
+        self.assertFalse(usable(row("review-flash", ""), review))
+        self.assertFalse(usable(row("review-flash", "x" * (exporter.MAX_DEPLOYMENT_LENGTH + 1))))
+        self.assertFalse(usable(dict(review, servedBy=None)))
+        self.assertFalse(usable(row("another-route", "strata-another-route")))
         self.assertFalse(exporter.usable_report(RAW.replace(b"null", b"0"), NOW))
         self.assertFalse(exporter.usable_report(RAW, datetime(2026, 12, 2, 11, tzinfo=timezone.utc)))
+
+    def test_sql_exporter_and_app_decoder_agree_on_the_route_table(self):
+        root = SCRIPT.parent.parent
+        sql = SCRIPT.with_name(exporter.SQL_NAME).read_text()
+        swift = (root / "Sources/QuotaBarCore/History/StrataUsageReport.swift").read_text()
+
+        in_list = re.search(r"model_group IN \(([^)]*)\)", sql)
+        self.assertIsNotNone(in_list)
+        self.assertEqual(set(re.findall(r"'([^']+)'", in_list.group(1))), set(exporter.ROUTES))
+
+        known = re.search(r"knownRoutes: Set<String> = \[([^\]]*)\]", swift)
+        self.assertIsNotNone(known)
+        self.assertEqual(set(re.findall(r'"([^"]+)"', known.group(1))), set(exporter.ROUTES))
+
+        self.assertIn(f"left(deployment, {len(exporter.LOCAL_DEPLOYMENT_PREFIX)}) = '{exporter.LOCAL_DEPLOYMENT_PREFIX}'", sql)
+        self.assertIn(f"deployment = '{exporter.LOCAL_DEPLOYMENT}') AS served_locally", sql)
+        self.assertIn(f'localDeploymentPrefix = "{exporter.LOCAL_DEPLOYMENT_PREFIX}"', swift)
+        self.assertIn(f'localDeployment = "{exporter.LOCAL_DEPLOYMENT}"', swift)
+        self.assertIn(f"maximumDeploymentLength = {exporter.MAX_DEPLOYMENT_LENGTH}", swift)
 
     def test_standby_is_skipped_and_the_primary_supplies_the_export(self):
         hosts = []
