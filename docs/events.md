@@ -109,7 +109,7 @@ A `.app` posts banners through `UNUserNotificationCenter`, so macOS draws them a
 | Place | What you see |
 |---|---|
 | Popover Reset News | The three newest bonus resets, usage restores, or reset-credit grants from the last seven days. Each row names its source and shows its local time. **See all** opens History → Events. A failed history read gets its own message. |
-| Popover footer | A bell button reading "3 recent" (or "Events" when there are none) that opens History → Events. It counts the surfaced events; it lists none. |
+| Popover footer | A bell button reading "3 new" (or "Events" when there are none) that opens History → Events. It counts the surfaced events recorded since you last opened that list; opening it marks everything read so far as seen and clears the count. It lists none. The mark is the newest event's record time, stored in FrugalBar's preferences, so an event recorded after you opened the list is new again. |
 | History → Events tab | Every listed event grouped by day. Filters: vendor, time range (24 Hours / 7 Days / 30 Days / All Time, default 7 Days), and kind chips for the kinds above (all on). Each row has a detail line and a link to the post, incident or vendor page (http/https only). Sample mode shows a note: the fixture records no events. A read failure shows an error card, never an empty list. |
 | History → timeline | Dashed vertical markers for Usage reset, Usage restored, Reset credit and Vendor reset on the vendor you are viewing. Outages and models say nothing about the allowance the chart plots, so they are never markers. |
 | Inspector | "Recent events" for that vendor (the newest five surfaced). See [inspector.md](inspector.md). |

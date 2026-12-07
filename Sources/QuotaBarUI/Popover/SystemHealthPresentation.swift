@@ -73,6 +73,35 @@ enum SystemHealthPresentation {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
+    /// Which providers the footer's counts are about, one per line with the reason,
+    /// for the tooltip ("4 not readable" said how many, never which). Nil when the
+    /// check read everything. Names come from the summary, never inferred.
+    nonisolated static func problemsDetail(for summary: SystemHealthSummary) -> String? {
+        func lines(_ problems: [SystemHealthSummary.Problem]) -> String {
+            problems.map { "• \($0.name): \($0.reason)" }.joined(separator: "\n")
+        }
+        var sections: [String] = []
+        if !summary.failedProviders.isEmpty {
+            sections.append("Not readable (the newest poll returned nothing):\n" + lines(summary.failedProviders))
+        }
+        if !summary.staleProviders.isEmpty {
+            sections.append("Stale (the newest poll failed, so the figures are from an earlier one):\n"
+                            + lines(summary.staleProviders))
+        }
+        return sections.isEmpty ? nil : sections.joined(separator: "\n\n")
+    }
+
+    /// The same providers in one spoken sentence per kind.
+    nonisolated static func problemsSpoken(for summary: SystemHealthSummary) -> String? {
+        func names(_ problems: [SystemHealthSummary.Problem]) -> String {
+            problems.map { "\($0.name), \($0.reason)" }.joined(separator: "; ")
+        }
+        var parts: [String] = []
+        if !summary.failedProviders.isEmpty { parts.append("Not readable: " + names(summary.failedProviders)) }
+        if !summary.staleProviders.isEmpty { parts.append("Stale: " + names(summary.staleProviders)) }
+        return parts.isEmpty ? nil : parts.joined(separator: ". ")
+    }
+
     nonisolated static func checkSpoken(for summary: SystemHealthSummary) -> String {
         // Said about what was checked: a provider nobody set up was skipped,
         // not failed, and "every provider" overstated a check that skipped some.

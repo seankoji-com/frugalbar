@@ -38,6 +38,11 @@ public final class QuotaStore {
     private(set) var strataUsageReadFailed = false
     private var eventReadSerial = 0
     private var strataUsageReadSerial = 0
+    /// The newest event the owner has opened the list past, kept in the explicit
+    /// preference suite. Events recorded after it are "new". Nil: nothing seen yet.
+    public private(set) var eventsSeenThrough: Date?
+    private let preferences: UserDefaults
+    static let eventsSeenThroughKey = "frugalbar.events.seenThrough"
     /// The latest balance-history read failed; `balanceSeries` is the last good one.
     public private(set) var balanceSeriesReadFailed = false
     /// Recorded balance-over-time points per series id, for the popover's inline
@@ -111,8 +116,12 @@ public final class QuotaStore {
         balanceSeriesLoader: (@Sendable (_ since: Date, _ until: Date, _ bucketSeconds: Int, _ seriesIds: [String]?) async -> [String: [BalancePoint]]?)? = nil,
         activityStatusLoader: (@Sendable () async -> ActivityIngestionEngine.Status?)? = nil,
         googleDeveloperGrants: GoogleDeveloperGrantSession? = nil,
-        claudeConsole: ClaudeConsoleCreditMonitor? = nil
+        claudeConsole: ClaudeConsoleCreditMonitor? = nil,
+        preferences: UserDefaults = CredentialStore.preferences
     ) {
+        self.preferences = preferences
+        let seen = preferences.double(forKey: Self.eventsSeenThroughKey)
+        self.eventsSeenThrough = seen > 0 ? Date(timeIntervalSince1970: seen) : nil
         self.manager = manager
         self.claudeConsole = claudeConsole
         self.historyRecorder = historyRecorder
@@ -197,6 +206,24 @@ public final class QuotaStore {
     /// not have is not their event.
     public var configuredVendors: Set<VendorIdentifier> {
         Set(snapshots.filter { $0.status.unavailableReason != .notConfigured }.map(\.vendorId))
+    }
+
+    /// Surfaced events recorded after the newest one the owner has seen: the number
+    /// the footer's pill shows. Zero when no events have been read.
+    public var unseenEventCount: Int {
+        let surfaced = EventsPresentation.popoverEvents(recentEvents)
+        guard let seen = eventsSeenThrough else { return surfaced.count }
+        return surfaced.filter { $0.observedAt > seen }.count
+    }
+
+    /// Marks every event read so far as seen. The mark is the newest event's own
+    /// record time, not "now", so an event recorded while the list was opening,
+    /// which this read did not include, is still new. Nothing read, nothing marked.
+    public func markEventsSeen() {
+        guard let newest = recentEvents.map(\.observedAt).max() else { return }
+        if let seen = eventsSeenThrough, seen >= newest { return }
+        eventsSeenThrough = newest
+        preferences.set(newest.timeIntervalSince1970, forKey: Self.eventsSeenThroughKey)
     }
 
     /// Re-reads `recentEvents`. Called after every reload and by whoever

@@ -1377,6 +1377,21 @@ public struct SystemHealthSummary: Sendable {
     /// for any reason but `.notConfigured`. A provider nobody set up is not a
     /// failed check; one that is offline or rejected the credential is.
     public let failedCount: Int
+    /// One provider the check could not fully read, with the vendor's reason in
+    /// the app's own words, so the footer can say which ones and why.
+    public struct Problem: Sendable, Equatable {
+        public let name: String
+        public let reason: String
+
+        public init(name: String, reason: String) {
+            self.name = name
+            self.reason = reason
+        }
+    }
+    /// The providers counted by `failedCount`, in snapshot order.
+    public let failedProviders: [Problem]
+    /// The providers counted by `staleCount`, in snapshot order.
+    public let staleProviders: [Problem]
     /// Oldest reading in the set — the honest "data as of" timestamp.
     public let oldestReading: Date?
     /// Newest provider check, including failed polls that retained an older
@@ -1389,6 +1404,8 @@ public struct SystemHealthSummary: Sendable {
 
     public static func compute(from snapshots: [QuotaSnapshot]) -> SystemHealthSummary {
         var healthy = 0, warning = 0, critical = 0, unavailable = 0, stale = 0, failed = 0
+        var failedProviders: [Problem] = []
+        var staleProviders: [Problem] = []
         var worst: Urgency = .none
         var oldest: Date?
         var lastAttempt: Date?
@@ -1402,9 +1419,17 @@ public struct SystemHealthSummary: Sendable {
             switch snap.status.confidence {
             case .unavailable:
                 unavailable += 1
-                if snap.status.unavailableReason != .notConfigured { failed += 1 }
+                if snap.status.unavailableReason != .notConfigured {
+                    failed += 1
+                    failedProviders.append(Problem(
+                        name: snap.displayName,
+                        reason: snap.status.unavailableReason?.headline ?? "No reading"))
+                }
             case .measured:
-                if snap.staleReading != nil { stale += 1 }
+                if let staleReading = snap.staleReading {
+                    stale += 1
+                    staleProviders.append(Problem(name: snap.displayName, reason: staleReading.reason.headline))
+                }
                 switch snap.status.urgency {
                 case .none:     healthy += 1
                 case .warning:  warning += 1
@@ -1430,6 +1455,8 @@ public struct SystemHealthSummary: Sendable {
             criticalCount: critical,
             staleCount: stale,
             failedCount: failed,
+            failedProviders: failedProviders,
+            staleProviders: staleProviders,
             oldestReading: oldest,
             lastAttemptAt: lastAttempt,
             totalProviders: snapshots.count
