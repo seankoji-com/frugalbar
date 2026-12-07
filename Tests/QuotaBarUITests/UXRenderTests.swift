@@ -229,10 +229,13 @@ struct UXRenderTests {
             // 21 intervals were not fully counted, yet the counted ones still give a share
             // (marked, with the reason in the tooltip) rather than a dash on both sides.
             #expect(words.contains { $0.range(of: #"Qwen4\s*\d+%"#, options: .regularExpression) != nil }, "\(words)")
+            #expect(words.contains { $0.contains("DSF") }, "\(words)")
             #expect(!words.contains { $0.range(of: #"(DSF|Qwen4)\s*—"#, options: .regularExpression) != nil }, "\(words)")
         }
-        let loneTotals = try #require(loneChart.countedTokenTotals)
-        #expect(loneTotals.skippedIntervals == 21)
+        // The marker and the wording are asserted on the legend itself, not on OCR of the image.
+        let loneLegend = QwenStackedAreaChart.legend(loneChart, metric: .tokens)
+        #expect(loneLegend.qwenShare == "28%*" && loneLegend.offloadShare == "72%*")
+        #expect(loneLegend.help?.hasPrefix("21 intervals") == true)
     }
 
     @Test func renderGoogleDeveloperGrant() async throws {

@@ -23,8 +23,11 @@ asterisk, and says in its tooltip and spoken label how many intervals were left
 out. A request whose input or output counter is missing or zero cannot be given
 a token figure, and the log cannot tell an empty reply from a lost counter, so
 the exporter never counts it as zero. The Requests view always splits, because
-every request counts. An export without any token split shows a dash. An export written before the split carries no figures, so the chart
-draws the plain total instead of guessing. Rerun
+every request counts. An export written before the split carries no figures, so
+the chart draws the plain total, labelled as combined, instead of guessing.
+An export from before the Strata deployments were counted as Qwen4 still
+classes `strata-review-flash` as an offload, and its shares are wrong until the
+exporter is reinstalled. Rerun
 `frugalbar-strata-usage --install` after upgrading to pick up the new exporter.
 Late-arriving spend records can update earlier intervals on the next export.
 Select the Strata heading for the seven-day route breakdown in History → Tokens.
