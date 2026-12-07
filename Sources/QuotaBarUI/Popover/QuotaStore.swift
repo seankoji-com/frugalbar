@@ -38,6 +38,23 @@ public final class QuotaStore {
     private(set) var strataUsageReadFailed = false
     private var eventReadSerial = 0
     private var strataUsageReadSerial = 0
+    /// The ids of events the owner has opened the list past, oldest first, kept in
+    /// the explicit preference suite. An event not in it is "new". Ids, not a time
+    /// mark: the history stores whole seconds, an external poll stamps an event
+    /// with the time it started fetching, and a clock can move, so a later event
+    /// can carry an earlier or equal time and a time mark would call it seen.
+    public private(set) var seenEventIDs: [String]
+    private let preferences: UserDefaults
+    static let seenEventIDsKey = "frugalbar.events.seenIDs"
+    /// The oldest ids drop first. A seen event older than the counting window
+    /// cannot be counted again, so nothing is lost by forgetting it.
+    static let seenEventIDsLimit = 1_000
+    /// When `recentEvents` was last read. The counting window is measured from it.
+    private var recentEventsReadAt = Date()
+    /// Only events inside the History window's default range ("Last 7 days") are
+    /// counted, because opening the list is what clears them and it would not
+    /// show an older one.
+    static let unseenEventWindow: TimeInterval = 7 * 86_400
     /// The latest balance-history read failed; `balanceSeries` is the last good one.
     public private(set) var balanceSeriesReadFailed = false
     /// Recorded balance-over-time points per series id, for the popover's inline
@@ -50,8 +67,10 @@ public final class QuotaStore {
     /// The inline read's bucket width: hourly keeps a week under ~170 points,
     /// which is more than a 46pt strip can resolve.
     public static let balanceBucketSeconds = 3_600
-    /// How many events `recentEvents` holds at most.
-    public static let recentEventsLimit = 20
+    /// How many events `recentEvents` holds at most. The popover draws none of
+    /// them; the footer counts the unseen ones, so the read is wide enough that
+    /// a week of surfaced events fits and an older-looking new one is not cut off.
+    public static let recentEventsLimit = 2_000
     public let googleDeveloperGrants: GoogleDeveloperGrantSession?
 
     /// Called on the main actor whenever `summary` changes.
@@ -111,8 +130,11 @@ public final class QuotaStore {
         balanceSeriesLoader: (@Sendable (_ since: Date, _ until: Date, _ bucketSeconds: Int, _ seriesIds: [String]?) async -> [String: [BalancePoint]]?)? = nil,
         activityStatusLoader: (@Sendable () async -> ActivityIngestionEngine.Status?)? = nil,
         googleDeveloperGrants: GoogleDeveloperGrantSession? = nil,
-        claudeConsole: ClaudeConsoleCreditMonitor? = nil
+        claudeConsole: ClaudeConsoleCreditMonitor? = nil,
+        preferences: UserDefaults = CredentialStore.preferences
     ) {
+        self.preferences = preferences
+        self.seenEventIDs = preferences.stringArray(forKey: Self.seenEventIDsKey) ?? []
         self.manager = manager
         self.claudeConsole = claudeConsole
         self.historyRecorder = historyRecorder
@@ -199,13 +221,37 @@ public final class QuotaStore {
         Set(snapshots.filter { $0.status.unavailableReason != .notConfigured }.map(\.vendorId))
     }
 
+    /// Surfaced events in the list's default range that the owner has not opened the
+    /// list past: the number the footer's pill shows.
+    public var unseenEvents: [AIEvent] {
+        let since = recentEventsReadAt.addingTimeInterval(-Self.unseenEventWindow)
+        let seen = Set(seenEventIDs)
+        return EventsPresentation.popoverEvents(recentEvents)
+            .filter { $0.occurredAt >= since && !seen.contains($0.id) }
+    }
+
+    public var unseenEventCount: Int { unseenEvents.count }
+
+    /// Marks every event counted so far as seen, by id. An event recorded while the
+    /// list was opening was not in this read, so it stays new. Nothing counted,
+    /// nothing marked.
+    public func markEventsSeen() {
+        let fresh = unseenEvents.map(\.id)
+        guard !fresh.isEmpty else { return }
+        seenEventIDs = Array((seenEventIDs + fresh).suffix(Self.seenEventIDsLimit))
+        preferences.set(seenEventIDs, forKey: Self.seenEventIDsKey)
+    }
+
     /// Re-reads `recentEvents`. Called after every reload and by whoever
     /// records new events, so the popover section is never a poll behind.
     public func reloadRecentEvents(now: Date = Date()) async {
         guard eventsLoader != nil || resetNewsLoader != nil else { return }
         eventReadSerial += 1
         let serial = eventReadSerial
-        async let eventRead = eventsLoader?(nil, nil, Self.recentEventKinds, nil, Self.recentEventsLimit)
+        // Bounded by time, the same range the badge counts and the Events tab shows,
+        // so a busy week cannot be cut off by the row limit before it is counted.
+        async let eventRead = eventsLoader?(nil, nil, Self.recentEventKinds,
+                                            now.addingTimeInterval(-Self.unseenEventWindow), Self.recentEventsLimit)
         async let newsRead = resetNewsLoader?(now)
         let (read, news) = await (eventRead, newsRead)
         guard serial == eventReadSerial else { return }
@@ -213,7 +259,7 @@ public final class QuotaStore {
         // empty list here was announced as "0 recent events", a known zero.
         if eventsLoader != nil {
             recentEventsReadFailed = read == nil
-            if let read { recentEvents = read; recentEventsLoaded = true }
+            if let read { recentEvents = read; recentEventsLoaded = true; recentEventsReadAt = now }
         }
         if resetNewsLoader != nil {
             resetNews = news.map(ResetNewsState.loaded) ?? .readFailed

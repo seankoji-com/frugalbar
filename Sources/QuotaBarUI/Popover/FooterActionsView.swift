@@ -9,8 +9,9 @@ struct FooterActionsView: View {
     let onOpenSettings: () -> Void
     let onQuit: () -> Void
     let onRefresh: () -> Void
-    /// Recent surfaced events. Events no longer take the popover's top slot;
-    /// a labelled pill here opens the list. Nil hides the pill.
+    /// Surfaced events not yet seen (`QuotaStore.unseenEventCount`). Events no longer
+    /// take the popover's top slot; a labelled pill here opens the list, which marks
+    /// them seen. Nil hides the pill.
     var eventCount: Int? = nil
     /// The latest recent-events read failed (`QuotaStore.recentEventsReadFailed`).
     var eventsReadFailed = false
@@ -21,7 +22,8 @@ struct FooterActionsView: View {
     nonisolated static func eventsLabel(count: Int, readFailed: Bool, notYetRead: Bool = false) -> String {
         if readFailed { return "Recent events could not be read. Open the events list" }
         if notYetRead { return "Recent events not read yet. Open the events list" }
-        return count == 1 ? "1 recent event. Open the events list" : "\(count) recent events. Open the events list"
+        if count == 0 { return "No new events. Open the events list" }
+        return count == 1 ? "1 new event. Open the events list" : "\(count) new events. Open the events list"
     }
     var onOpenEvents: () -> Void = { HistoryWindow.show(tab: .events) }
 
@@ -98,7 +100,10 @@ struct FooterActionsView: View {
                     .font(Theme.Typography.footerMeta)
                     .foregroundStyle(Theme.tertiary)
                     .fixedSize()
-                    .help("Not readable: the newest poll returned nothing. Stale: it failed, so the figures are from an earlier one.")
+                    // Which providers, and why: the count alone made the owner open
+                    // every row to find them.
+                    .help(SystemHealthPresentation.problemsDetail(for: summary)
+                          ?? "Not readable: the newest poll returned nothing. Stale: it failed, so the figures are from an earlier one.")
             }
         }
         .fixedSize()
@@ -132,9 +137,11 @@ struct FooterActionsView: View {
                         Image(systemName: eventsReadFailed ? "exclamationmark.triangle.fill" : "bell.fill")
                             .font(.system(size: 10))
                             .foregroundStyle(eventsReadFailed ? Theme.tertiary : (eventCount > 0 ? Theme.primary : Theme.onSurfaceVariant))
-                        // "recent", not "new": nothing records which events
-                        // have been seen, so "new" would claim a fact we lack.
-                        Text(eventCount == 0 || eventsReadFailed ? "Events" : "\(eventCount) recent")
+                        // "new" is a recorded fact now: opening the list stores the ids
+                        // of the events counted (`QuotaStore.markEventsSeen`), and only
+                        // events not in it count. Before that it said "recent" because
+                        // nothing could be cleared.
+                        Text(eventCount == 0 || eventsReadFailed ? "Events" : "\(eventCount > 99 ? "99+" : String(eventCount)) new")
                     }
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(eventCount > 0 && !eventsReadFailed ? Theme.primary : Theme.onSurfaceVariant)
@@ -146,7 +153,9 @@ struct FooterActionsView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(Self.eventsLabel(count: eventCount, readFailed: eventsReadFailed,
                                                      notYetRead: eventsNotYetRead))
-                .help("Open the events list in the History window")
+                .help(eventCount > 0 && !eventsReadFailed
+                      ? "Open the events list in the History window. Opening it marks these as seen."
+                      : "Open the events list in the History window")
             }
 
             // Manual Refresh Button
@@ -174,6 +183,13 @@ struct FooterActionsView: View {
 
             // Standard macOS Gear Menu
             Menu {
+                // The version token in the footer is the first thing dropped when the
+                // check text, events pill and problem counts need the room, so the
+                // menu always carries it. A Text in a menu is a disabled line.
+                Text(AppInfo.versionDisplay)
+
+                Divider()
+
                 Button {
                     onOpenSettings()
                 } label: {
@@ -257,6 +273,7 @@ struct FooterActionsView: View {
             + SystemHealthPresentation.pollStatus(
                 lastAttemptAt: summary.lastAttemptAt, isRefreshing: isRefreshing, now: now)
             + ". \(SystemHealthPresentation.checkSpoken(for: summary))"
+            + (SystemHealthPresentation.problemsSpoken(for: summary).map { ". \($0)" } ?? "")
     }
 }
 

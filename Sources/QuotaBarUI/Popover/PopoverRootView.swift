@@ -129,9 +129,15 @@ public struct PopoverRootView: View {
                         _ = await grant
                     }
                 },
-                eventCount: EventsPresentation.popoverEvents(store.recentEvents).count,
+                eventCount: store.unseenEventCount,
                 eventsReadFailed: store.recentEventsReadFailed,
-                eventsNotYetRead: !store.recentEventsLoaded && !store.recentEventsReadFailed
+                eventsNotYetRead: !store.recentEventsLoaded && !store.recentEventsReadFailed,
+                // Opening the list is what clears the count: the pill is its only
+                // entry from the popover, and the list shows every one of them.
+                onOpenEvents: {
+                    store.markEventsSeen()
+                    HistoryWindow.show(tab: .events)
+                }
             )
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                 footerHeight = $0

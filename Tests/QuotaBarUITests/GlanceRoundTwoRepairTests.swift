@@ -69,7 +69,9 @@ struct GlanceRoundTwoRepairTests {
     @Test("a failed events read is not announced as zero events")
     func eventsReadFailure() {
         #expect(FooterActionsView.eventsLabel(count: 0, readFailed: true).contains("could not be read"))
-        #expect(FooterActionsView.eventsLabel(count: 0, readFailed: false) == "0 recent events. Open the events list")
+        #expect(FooterActionsView.eventsLabel(count: 0, readFailed: false) == "No new events. Open the events list")
+        #expect(FooterActionsView.eventsLabel(count: 1, readFailed: false) == "1 new event. Open the events list")
+        #expect(FooterActionsView.eventsLabel(count: 20, readFailed: false) == "20 new events. Open the events list")
     }
 
     @Test("a check with nothing set up is not described as a failure")
