@@ -214,7 +214,7 @@ public struct GlancePresentation: Equatable, Sendable {
         let accountBlocked = snapshot.isAccountBlocked
         guard !plan.isEmpty || isNamedClaudeAccount(snapshot) || readFailed || accountBlocked else { return nil }
         let windows = plan.map { window(for: $0, now: now) }
-        // The vendor's account-level block (Command Code's `limited`) is
+        // The vendor's account-level block (OpenCode Go's `rate-limited`) is
         // carried on the badge, not on a bar; it stops the pool all the same.
         let anySpent = accountBlocked || windows.contains(where: \.isSpent)
         let measured = windows.contains { $0.remaining != nil || $0.bar.isBlocked }

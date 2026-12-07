@@ -163,43 +163,36 @@ public final class CommandCodeQuotaProvider: QuotaProvider, Sendable {
         let planID = normalizedPlanID(response.credits?.planId) ?? subscriptionPlan
         let billingPeriod = planID == subscriptionPlan ? subscription?.period : nil
         let credits = creditRow(response.credits, planID: planID, billingPeriod: billingPeriod, now: now)
-        let limited = windows?.limited?.value == true
-        // A block on a spent credit pool is dated: the vendor's own docs say
-        // the request budget refreshes at the start of every billing cycle and
-        // that the rolling windows only throttle the included pool, so the
-        // cycle end the credit row already publishes is when work resumes.
-        // Without a spent gauge the flag could be a window throttle whose
-        // reset this is not, and without a published cycle there is no date —
-        // both keep the undated block, which promises no return.
-        let blockIsDated = limited && credits?.resetsAt != nil
-            && (credits?.primaryFraction ?? 0) >= QuotaSnapshot.exhaustionThreshold
-        // Name the bar that dated it, not just that it is dated: a sibling
-        // window's reset is not when this block lifts, and the grid keeps a
-        // window's countdown only when it is the block's own end.
-        let datedBy = blockIsDated ? credits?.label : nil
-
+        // `windowLimits.limited` is deliberately not read as a verdict. The
+        // `cmd` CLI's own `/usage` uses it only to decide whether to *draw* the
+        // 5-hour and weekly meters (command-code 1.95.0: `S?.limited && <Usage
+        // limits>`); it learns a request was declined from that request's
+        // error, never from this payload. Nothing the vendor or its client
+        // publishes calls it a block verdict, and Command Code's docs say the
+        // windows cap only the plan's included monthly credits, with purchased
+        // credits and free models skipping them. Reading it as "a request
+        // would be declined right now" put "Blocked" on every window of an
+        // account the router saw answering ~570 requests in three hours with
+        // no failure (7 Dec 2026). A cap that is really reached shows where it
+        // can be measured: a window's `used >= cap`, or the credit pool at its
+        // allowance.
+        //
         // Neither a window nor a credit bucket is nothing we can report. A
         // structurally valid response carrying no figure must not render as a
-        // healthy, fully-available provider. The vendor's explicit blocked
-        // signal is itself a measured state, even without a gauge row.
-        guard fiveHour != nil || weekly != nil || credits != nil || limited else {
+        // healthy, fully-available provider.
+        guard fiveHour != nil || weekly != nil || credits != nil else {
             return provider.unavailable(.badResponse)
         }
 
         let measured = [fiveHour, weekly, credits].compactMap(\.?.primaryFraction)
         let worst = measured.max()
-        // `limited` is the vendor saying a request would be declined by a
-        // window cap right now — that is quota pressure, not an availability
-        // problem, so it is a real critical reading.
         let urgency: Urgency
-        if limited { urgency = .critical }
-        else if let worst, worst >= 0.95 { urgency = .critical }
+        if let worst, worst >= 0.95 { urgency = .critical }
         else if let worst, worst >= 0.80 { urgency = .warning }
         else { urgency = .none }
 
         let badge: String?
-        if limited { badge = QuotaSnapshot.accountBlockedBadge }
-        else if let worst, worst >= 1.0 { badge = "Exhausted" }
+        if let worst, worst >= 1.0 { badge = "Exhausted" }
         else if let worst { badge = "\(Int(((1 - worst) * 100).rounded()))% left" }
         else { badge = nil }
 
@@ -220,8 +213,7 @@ public final class CommandCodeQuotaProvider: QuotaProvider, Sendable {
             row3: credits,
             badgeText: badge,
             planName: planName,
-            cliSource: nil,
-            accountBlockDatedByBarLabel: datedBy
+            cliSource: nil
         )
     }
 
@@ -444,7 +436,10 @@ public final class CommandCodeQuotaProvider: QuotaProvider, Sendable {
     }
 
     struct WindowLimits: Decodable, Sendable {
-        /// The vendor's own "you are currently capped" signal.
+        /// The CLI draws its window meters only when this is set and learns of
+        /// a declined request from the request's own error. The server's rule
+        /// for setting it is undocumented, so nothing reads it as a block.
+        /// Decoded to keep the payload shape documented and covered by tests.
         let limited: FlexibleBool?
 
         let fiveHour: Window?

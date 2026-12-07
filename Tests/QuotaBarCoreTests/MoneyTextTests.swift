@@ -32,6 +32,18 @@ struct MoneyTextTests {
         #expect(MoneyText.format(Decimal(-1234), code: "JPY") == "-1234 JPY")
     }
 
+    @Test("a negative cent is kept, but a negative that rounds to zero prints no sign")
+    func negativeSubCentFigures() {
+        #expect(MoneyText.format(Decimal(string: "-0.01")!, code: "USD") == "-$0.01")
+        #expect(MoneyText.format(Decimal(string: "-0.004")!, code: "USD") == "$0.00")
+        #expect(MoneyText.format(Decimal(string: "-0.0049")!, code: "AUD") == "A$0.00")
+        #expect(MoneyText.format(Decimal(string: "-0.4")!, code: "JPY") == "0 JPY")
+        // A rounding tie: whatever the printer does with 0.5, the sign must
+        // follow the digits it printed.
+        let tie = MoneyText.format(Decimal(string: "-0.5")!, code: "JPY")
+        #expect(tie == "-1 JPY" || tie == "0 JPY")
+    }
+
     /// A zero-decimal currency has no cents to print.
     @Test("a zero-decimal currency prints no decimals")
     func zeroDecimalCurrencies() {
