@@ -224,8 +224,18 @@ struct UXRenderTests {
             let name = "strata-chart-lone\(light ? "-light" : "")"
             try await save(GlanceCard { QwenStackedAreaChart(chart: loneChart, metric: .tokens).padding(12) }
                 .frame(width: 396), name: name, directory: directory, light: light)
-            #expect(try renderedText(name, directory: directory).contains { $0.contains("Peak") })
+            let words = try renderedText(name, directory: directory)
+            #expect(words.contains { $0.contains("Peak") })
+            // 21 intervals were not fully counted, yet the counted ones still give a share
+            // (marked, with the reason in the tooltip) rather than a dash on both sides.
+            #expect(words.contains { $0.range(of: #"Qwen4\s*\d+%"#, options: .regularExpression) != nil }, "\(words)")
+            #expect(words.contains { $0.contains("DSF") }, "\(words)")
+            #expect(!words.contains { $0.range(of: #"(DSF|Qwen4)\s*—"#, options: .regularExpression) != nil }, "\(words)")
         }
+        // The marker and the wording are asserted on the legend itself, not on OCR of the image.
+        let loneLegend = QwenStackedAreaChart.legend(loneChart, metric: .tokens)
+        #expect(loneLegend.qwenShare == "28%*" && loneLegend.offloadShare == "72%*")
+        #expect(loneLegend.help?.hasPrefix("21 intervals") == true)
     }
 
     @Test func renderGoogleDeveloperGrant() async throws {

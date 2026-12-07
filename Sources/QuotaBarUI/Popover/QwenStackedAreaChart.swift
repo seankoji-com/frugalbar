@@ -59,9 +59,53 @@ struct QwenStackedAreaChart: View {
         }
     }
 
-    private var totals: (local: Int64, offloaded: Int64)? {
-        metric == .tokens ? chart.tokenTotals : chart.routingTotals
+    /// What the legend, its tooltip and the spoken summary say about the six hours.
+    /// Pure, so the marker and the wording are asserted rather than only drawn.
+    struct Legend: Equatable {
+        /// "28%*" (an asterisk when intervals were left out), or "—" when nothing
+        /// could be split.
+        let qwenShare: String
+        let offloadShare: String
+        /// The tooltip: why the shares leave intervals out. Nil when none were.
+        let help: String?
+        /// The sentence that opens the spoken summary.
+        let spoken: String
     }
+
+    static func legend(_ chart: StrataUsageReport.Chart, metric: StrataUsageMetric) -> Legend {
+        // A request splits in every interval, so the request totals never skip one. A
+        // token interval that was not fully counted has no figure and is left out,
+        // never counted as zero.
+        let totals: (local: Int64, offloaded: Int64, skipped: Int)?
+        if metric == .tokens {
+            totals = chart.countedTokenTotals.map { ($0.local, $0.offloaded, $0.skippedIntervals) }
+        } else {
+            totals = chart.routingTotals.map { ($0.local, $0.offloaded, 0) }
+        }
+        guard let totals, totals.local + totals.offloaded > 0 else {
+            return Legend(qwenShare: "—", offloadShare: "—", help: nil, spoken: "Six-hour split unavailable. ")
+        }
+        let all = totals.local + totals.offloaded
+        func percent(_ side: Int64) -> String {
+            (Double(side) / Double(all)).formatted(.percent.precision(.fractionLength(0)))
+        }
+        let mark = totals.skipped > 0 ? "*" : ""
+        let unit = metric == .tokens ? "tokens" : "requests"
+        let shares = "\(all.formatted()) \(unit): Qwen4 \(percent(totals.local)), DSF \(percent(totals.offloaded))."
+        guard totals.skipped > 0 else {
+            return Legend(qwenShare: percent(totals.local), offloadShare: percent(totals.offloaded),
+                          help: nil, spoken: "Over six hours, \(shares) ")
+        }
+        let left = totals.skipped == 1
+            ? "1 interval whose tokens were not all counted is left out"
+            : "\(totals.skipped) intervals whose tokens were not all counted are left out"
+        return Legend(qwenShare: percent(totals.local) + mark, offloadShare: percent(totals.offloaded) + mark,
+                      help: "\(left) of these shares.",
+                      // The counted sum is not a six-hour total, so it is not called one.
+                      spoken: "Across the intervals whose tokens were all counted, \(shares) \(left), so these are not six-hour totals. ")
+    }
+
+    private var legend: Legend { Self.legend(chart, metric: metric) }
 
     var body: some View {
         let points = points
@@ -97,10 +141,10 @@ struct QwenStackedAreaChart: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Peak \(metric.format(peak, compact: true))")
             VStack(alignment: .leading, spacing: 2) {
-                legendRow(name: "Qwen4", side: totals?.local) {
+                legendRow(name: "Qwen4", share: legend.qwenShare) {
                     QwenLogo().foregroundStyle(Self.qwenTint)
                 }
-                legendRow(name: "DSF", side: totals?.offloaded) {
+                legendRow(name: "DSF", share: legend.offloadShare) {
                     DeepSeekLogo()
                 }
             }
@@ -108,21 +152,14 @@ struct QwenStackedAreaChart: View {
         .font(.system(size: 9).monospacedDigit())
         .foregroundStyle(Theme.onSurfaceVariant)
         .fixedSize()
+        .help(legend.help ?? "")
     }
 
-    private func legendRow<Logo: View>(name: String, side: Int64?, @ViewBuilder logo: () -> Logo) -> some View {
+    private func legendRow<Logo: View>(name: String, share: String, @ViewBuilder logo: () -> Logo) -> some View {
         HStack(spacing: 3) {
             logo().frame(width: 10, height: 10).accessibilityHidden(true)
-            Text("\(name) \(shareText(side))")
+            Text("\(name) \(share)")
         }
-    }
-
-    /// A side's share of the six-hour total, or a dash when the export could not
-    /// split every interval.
-    private func shareText(_ side: Int64?) -> String {
-        guard let side, let totals, totals.local + totals.offloaded > 0 else { return "—" }
-        let share = Double(side) / Double(totals.local + totals.offloaded)
-        return share.formatted(.percent.precision(.fractionLength(0)))
     }
 
     private func plot(points: [Point?], peak: Double, scale: Double, width: CGFloat) -> some View {
@@ -277,15 +314,6 @@ struct QwenStackedAreaChart: View {
     }
 
     private func spokenSummary(peak: Double, latest: String) -> String {
-        let overall: String
-        if let totals {
-            let all = totals.local + totals.offloaded
-            let qwen = shareText(totals.local)
-            let dsf = shareText(totals.offloaded)
-            overall = "Over six hours, \(all.formatted()) \(metric == .tokens ? "tokens" : "requests"): Qwen4 \(qwen), DSF \(dsf). "
-        } else {
-            overall = "Six-hour split unavailable. "
-        }
-        return "\(overall)Peak \(metric.format(peak)). Latest interval \(latest)"
+        "\(legend.spoken)Peak \(metric.format(peak)). Latest interval \(latest)"
     }
 }
