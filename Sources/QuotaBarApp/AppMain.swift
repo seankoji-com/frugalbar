@@ -135,7 +135,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             activityStatusLoader: { await aEngine.status() },
             googleDeveloperGrants: .shared,
-            claudeConsole: ClaudeConsoleCreditMonitor()
+            claudeConsole: ClaudeConsoleCreditMonitor(),
+            claudeWebSignedOut: { ClaudeMonthlyCreditSession.shared.isSignedOut }
         )
         // Seven days of surfaced events, the window the export reads.
         self.sync = SyncController.makeIfAvailable(eventsLoader: {

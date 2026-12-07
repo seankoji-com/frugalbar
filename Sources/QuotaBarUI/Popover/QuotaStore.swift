@@ -20,6 +20,10 @@ public final class QuotaStore {
     /// from "loaded, and every provider is hidden".
     public private(set) var hasLoaded = false
     public let claudeConsole: ClaudeConsoleCreditMonitor?
+    /// claude.ai answered that the billing session is signed out. Asked on
+    /// every redraw (the session is not observable); tests leave it false so
+    /// no real web view is created.
+    @ObservationIgnored public let claudeWebSignedOut: @MainActor () -> Bool
     /// Recent-pace forecast per provider instance, from recorded history. Empty
     /// when no `readingsLoader` was given or history is too thin to fit a trend.
     /// Keyed by `snapshot.id`, so two OpenCode Go workspaces get their own
@@ -131,12 +135,14 @@ public final class QuotaStore {
         activityStatusLoader: (@Sendable () async -> ActivityIngestionEngine.Status?)? = nil,
         googleDeveloperGrants: GoogleDeveloperGrantSession? = nil,
         claudeConsole: ClaudeConsoleCreditMonitor? = nil,
+        claudeWebSignedOut: @escaping @MainActor () -> Bool = { false },
         preferences: UserDefaults = CredentialStore.preferences
     ) {
         self.preferences = preferences
         self.seenEventIDs = preferences.stringArray(forKey: Self.seenEventIDsKey) ?? []
         self.manager = manager
         self.claudeConsole = claudeConsole
+        self.claudeWebSignedOut = claudeWebSignedOut
         self.historyRecorder = historyRecorder
         self.readingsLoader = readingsLoader
         self.vendorReadingsLoader = vendorReadingsLoader

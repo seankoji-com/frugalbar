@@ -260,7 +260,9 @@ public struct PopoverRootView: View {
                                         googleAccount: grant?.account, googleGrant: grant?.reading,
                                         googleFailure: grant?.failure, googleIsReading: grant?.isReading ?? false,
                                         console: console?.reading, consoleOrganization: console?.organization,
-                                        consoleFailure: console?.failure)
+                                        consoleFailure: console?.failure,
+                                        claudeWebSignedOut: !CredentialStore.hiddenProviders.contains(.claude)
+                                            && store.claudeWebSignedOut())
         return VStack(spacing: Theme.sectionGap) {
             ProviderGridView(
                 presentation: grid,

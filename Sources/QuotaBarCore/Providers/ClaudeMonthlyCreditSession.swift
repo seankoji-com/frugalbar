@@ -74,6 +74,10 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
     /// names. Read by Settings to say why the credit is drawn under no row.
     public var webIdentities: Set<String>? { isEnabled ? state.webIdentities : nil }
 
+    /// claude.ai answered that no one is signed in. The Wallet then says so
+    /// instead of dropping the API Credit line without a word.
+    public var isSignedOut: Bool { isEnabled && state.signedOut == true }
+
     private var sharedRead = CoalescedRead<ClaudeMonthlyCredit?>()
 
     /// Every Claude row asks for the credit in the same poll. A row that asks
@@ -110,13 +114,20 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
         if !state.verificationPending, let attemptedAt = state.attemptedAt,
            now.timeIntervalSince(attemptedAt) < 300 { return state.credit }
         guard pendingRead == nil else { return state.credit }
-        state.attemptedAt = now
         guard let query = state.query else {
             if webView.url == nil {
+                // Loading is not a read: the next poll asks who is signed in.
                 webView.load(URLRequest(url: URL(string: "https://claude.ai/settings/billing")!))
+            } else if webView.url?.scheme == "https", webView.url?.host == "claude.ai", !webView.isLoading {
+                // An ended session lands on claude.ai's sign-in page, whose
+                // billing component never runs, so nothing else would say why
+                // the line is missing.
+                state.attemptedAt = now
+                await checkAccount()
             }
             return state.credit
         }
+        state.attemptedAt = now
         guard webView.url?.scheme == "https", webView.url?.host == "claude.ai" else {
             state.credit?.refreshFailed = true
             return state.credit
@@ -142,6 +153,44 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
         return state.credit
     }
 
+    private func checkAccount() async {
+        let generation = state.generation
+        let evaluation = ClaudeMonthlyCreditEvaluation()
+        pendingRead = evaluation
+        defer { if pendingRead === evaluation { pendingRead = nil } }
+        let text = await evaluation.value { complete in
+            self.webView.callAsyncJavaScript(Self.accountQuery, arguments: [:], in: nil, in: .page) { result in
+                let text: String?
+                if case .success(let value) = result { text = value as? String }
+                else { text = nil }
+                Task { @MainActor in complete(text) }
+            }
+        }
+        guard !Task.isCancelled, isEnabled, state.generation == generation else { return }
+        state.recordAccountCheck(text)
+    }
+
+    /// The signed-in account alone, projected to its UUID; `{signedOut:true}`
+    /// only when claude.ai itself answers that no one is signed in (a 401, or
+    /// a 403 carrying its JSON error). A firewall's HTML 403 or a failed
+    /// request is no answer.
+    private static let accountQuery = #"""
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    try {
+      const r = await fetch('/api/account', {credentials: 'same-origin', signal: controller.signal});
+      if (r.status === 401 || (r.status === 403 && /json/i.test(r.headers.get('Content-Type') || ''))) {
+        return JSON.stringify({signedOut: true});
+      }
+      if (!r.ok) return JSON.stringify({});
+      const p = await r.json();
+      const a = (p && p.account) || p || {};
+      return JSON.stringify(typeof a.uuid === 'string' ? {uuid: a.uuid} : {});
+    } catch (_) {
+      return JSON.stringify({});
+    } finally { clearTimeout(timer); }
+    """#
+
     // One page evaluation reads the signed-in account, then billing, then the
     // account again. The credit is attributed to an account only when both
     // account reads agree, so a sign-in change during the read cannot pass
@@ -154,7 +203,9 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
     const who = async () => {
       try {
         const r = await fetch('/api/account', {credentials: 'same-origin', signal: controller.signal});
-        if (r.status === 401 || r.status === 403) return {signedOut: true};
+        if (r.status === 401 || (r.status === 403 && /json/i.test(r.headers.get('Content-Type') || ''))) {
+          return {signedOut: true};
+        }
         if (!r.ok) return null;
         const p = await r.json();
         const a = (p && p.account) || p || {};
@@ -237,6 +288,27 @@ struct ClaudeMonthlyCreditSessionState {
     /// A credit arrived through the page's own fetch, with no account read
     /// around it; the next read verifies it without waiting out the throttle.
     private(set) var verificationPending = false
+    /// What claude.ai last said about the sign-in: true when an account read
+    /// answered that no one is signed in, false when one named an account or
+    /// the page published its billing query. Nil until claude.ai answered;
+    /// a read that got no answer leaves it as it was, because silence is not
+    /// a sign-out.
+    private(set) var signedOut: Bool?
+
+    /// `accountQuery`'s answer when the page never published a billing query
+    /// (after a relaunch with an ended session it never does).
+    mutating func recordAccountCheck(_ text: String?) {
+        let read = text?.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+        recordSignIn(reads: [read])
+    }
+
+    private mutating func recordSignIn(reads: [Any?]) {
+        if reads.contains(where: { ($0 as? [String: Any])?["signedOut"] as? Bool == true }) {
+            signedOut = true
+        } else if reads.contains(where: { Self.account($0) != nil }) {
+            signedOut = false
+        }
+    }
 
     /// The identity of the credit on screen: its verified account paired with
     /// the organisation its billing query names. Nil unless both are known.
@@ -278,6 +350,8 @@ struct ClaudeMonthlyCreditSessionState {
         if apply(text: text, now: now) {
             verifiedAccount = nil
             verificationPending = true
+            // The billing component only fetches for a signed-in account.
+            signedOut = false
         }
     }
 
@@ -307,6 +381,7 @@ struct ClaudeMonthlyCreditSessionState {
             // later read happened to succeed.
             verifiedAccount = nil
         }
+        recordSignIn(reads: [envelope?["before"], envelope?["after"]])
         verificationPending = false
     }
 

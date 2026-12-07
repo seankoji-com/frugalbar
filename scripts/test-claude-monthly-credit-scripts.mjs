@@ -85,6 +85,40 @@ const signedOut = JSON.parse(await run(stub(undefined, n => n === 1
   ? { ok: false, status: 401 } : { ok: false, status: 500 }), '/fixture', AbortController, setTimer, clearTimer));
 assert.deepEqual(signedOut.before, { signedOut: true });
 assert.equal(signedOut.after, null);
+// A 403 is a sign-out only when it is claude.ai's JSON error; a firewall's
+// HTML page is no answer.
+const forbidden = type => ({ ok: false, status: 403, headers: { get: () => type } });
+calls.length = 0;
+const jsonForbidden = JSON.parse(await run(stub(undefined, () => forbidden('application/json')),
+  '/fixture', AbortController, setTimer, clearTimer));
+assert.deepEqual(jsonForbidden.before, { signedOut: true });
+calls.length = 0;
+const htmlForbidden = JSON.parse(await run(stub(undefined, () => forbidden('text/html')),
+  '/fixture', AbortController, setTimer, clearTimer));
+assert.equal(htmlForbidden.before, null);
+
+// The account check run when the page never published a billing query.
+const accountSource = source.match(/private static let accountQuery = #"""([\s\S]*?)"""#/)[1];
+const check = new AsyncFunction('fetch', 'AbortController', 'setTimeout', 'clearTimeout', accountSource);
+const checkWith = async answer => {
+  const seen = [];
+  cleared = false;
+  const text = await check(async (url, opts) => { seen.push([url, opts]); return answer(); },
+    AbortController, setTimer, clearTimer);
+  assert.deepEqual(seen.map(([url]) => url), ['/api/account']);
+  assert.equal(seen[0][1].credentials, 'same-origin');
+  assert.equal(cleared, true);
+  return JSON.parse(text);
+};
+assert.deepEqual(await checkWith(() => ({ ok: false, status: 401, headers: { get: () => '' } })), { signedOut: true });
+assert.deepEqual(await checkWith(() => forbidden('application/json; charset=utf-8')), { signedOut: true });
+assert.deepEqual(await checkWith(() => forbidden('text/html')), {});
+assert.deepEqual(await checkWith(() => ({ ok: false, status: 500, headers: { get: () => '' } })), {});
+assert.deepEqual(await checkWith(() => { throw new Error('offline fixture'); }), {});
+const named = await checkWith(() => ({ ok: true, status: 200, json: async () => ({ account }) }));
+// The account crosses as its UUID only.
+assert.deepEqual(named, { uuid: accountUUID });
+
 // Timer cleanup also runs when fetching or reading the billing body throws,
 // and the failure is reported as a failed read rather than thrown.
 for (const billing of [

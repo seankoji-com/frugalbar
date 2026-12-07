@@ -131,6 +131,18 @@ struct ClaudeConsoleWalletTests {
         #expect(!hidden.localizedCaseInsensitiveContains("Claude Console"))
     }
 
+    @Test func popoverSaysTheClaudeBillingSessionIsSignedOut() async throws {
+        let other = try #require(GlanceFixtures.batchWithWallet.first { $0.vendorId == .openrouter })
+        let manager = QuotaManager(providerFactory: { [FixtureProvider(snapshot: other)] }, displayPreferences: { .default })
+        let store = QuotaStore(manager: manager, claudeWebSignedOut: { true })
+        await store.load()
+        let text = try await popoverText(store, name: "claude-billing-signed-out")
+        #expect(text.contains("Signed out"))
+        let signedIn = QuotaStore(manager: manager)
+        await signedIn.load()
+        #expect(!(try await popoverText(signedIn, name: "claude-billing-signed-in")).contains("Signed out"))
+    }
+
     private func popoverText(_ store: QuotaStore, name: String) async throws -> String {
         let host = NSHostingView(rootView: PopoverRootView(store: store, availableHeightProvider: { 800 })
             .environment(\.colorScheme, .dark))
