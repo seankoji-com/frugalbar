@@ -85,17 +85,26 @@ const signedOut = JSON.parse(await run(stub(undefined, n => n === 1
   ? { ok: false, status: 401 } : { ok: false, status: 500 }), '/fixture', AbortController, setTimer, clearTimer));
 assert.deepEqual(signedOut.before, { signedOut: true });
 assert.equal(signedOut.after, null);
-// A 403 is a sign-out only when it is claude.ai's JSON error; a firewall's
-// HTML page is no answer.
-const forbidden = type => ({ ok: false, status: 403, headers: { get: () => type } });
-calls.length = 0;
-const jsonForbidden = JSON.parse(await run(stub(undefined, () => forbidden('application/json')),
-  '/fixture', AbortController, setTimer, clearTimer));
-assert.deepEqual(jsonForbidden.before, { signedOut: true });
-calls.length = 0;
-const htmlForbidden = JSON.parse(await run(stub(undefined, () => forbidden('text/html')),
-  '/fixture', AbortController, setTimer, clearTimer));
-assert.equal(htmlForbidden.before, null);
+// A 403 is a sign-out only when claude.ai's own error says the session is not
+// authenticated. A firewall page, a malformed body labelled JSON, or an
+// unrelated denial is no answer.
+const forbidden = body => ({ ok: false, status: 403, headers: { get: () => 'application/json' },
+  json: async () => { if (body === undefined) throw new SyntaxError('malformed fixture'); return body; } });
+const sessionInvalid = { type: 'error', error: { type: 'permission_error', message: 'Invalid authorization',
+  details: { error_code: 'account_session_invalid' } } };
+const authError = { type: 'error', error: { type: 'authentication_error', message: 'fixture' } };
+const otherDenial = { type: 'error', error: { type: 'permission_error', message: 'fixture' } };
+for (const [answer, expected] of [
+  [forbidden(sessionInvalid), { signedOut: true }],
+  [forbidden(authError), { signedOut: true }],
+  [forbidden(otherDenial), null],
+  [forbidden(undefined), null],
+  [{ ok: false, status: 403, headers: { get: () => 'text/html' }, json: async () => { throw new SyntaxError('html'); } }, null],
+]) {
+  calls.length = 0;
+  const bracket = JSON.parse(await run(stub(undefined, () => answer), '/fixture', AbortController, setTimer, clearTimer));
+  assert.deepEqual(bracket.before, expected);
+}
 
 // The account check run when the page never published a billing query.
 const accountSource = source.match(/private static let accountQuery = #"""([\s\S]*?)"""#/)[1];
@@ -111,8 +120,10 @@ const checkWith = async answer => {
   return JSON.parse(text);
 };
 assert.deepEqual(await checkWith(() => ({ ok: false, status: 401, headers: { get: () => '' } })), { signedOut: true });
-assert.deepEqual(await checkWith(() => forbidden('application/json; charset=utf-8')), { signedOut: true });
-assert.deepEqual(await checkWith(() => forbidden('text/html')), {});
+assert.deepEqual(await checkWith(() => forbidden(sessionInvalid)), { signedOut: true });
+assert.deepEqual(await checkWith(() => forbidden(authError)), { signedOut: true });
+assert.deepEqual(await checkWith(() => forbidden(otherDenial)), {});
+assert.deepEqual(await checkWith(() => forbidden(undefined)), {});
 assert.deepEqual(await checkWith(() => ({ ok: false, status: 500, headers: { get: () => '' } })), {});
 assert.deepEqual(await checkWith(() => { throw new Error('offline fixture'); }), {});
 const named = await checkWith(() => ({ ok: true, status: 200, json: async () => ({ account }) }));

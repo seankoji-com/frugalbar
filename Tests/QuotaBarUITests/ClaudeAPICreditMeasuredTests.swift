@@ -65,6 +65,15 @@ struct ClaudeAPICreditMeasuredTests {
         }
         #expect(other.rows.contains { $0.title == "Claude Console subscription API grant" })
 
+        // Same program and amount but another billing cycle: another
+        // organisation's grant, never evidence of this one.
+        let otherCycle = WalletPresentation(snapshots: [try snapshot(nextGrant: "2026-10-15T00:00:00Z")], now: now,
+                                            console: try console(remaining: 0))
+        guard case .elapsed? = otherCycle.rows.first(where: { $0.title == "API Credit" })?.meter else {
+            Issue.record("A grant from another billing cycle must not fill the line"); return
+        }
+        #expect(otherCycle.rows.contains { $0.title == "Claude Console subscription API grant" })
+
         // A balance with no subscription grant says nothing about this grant.
         let bare = WalletPresentation(snapshots: [try snapshot()], now: now,
                                       console: try console(remaining: nil))
@@ -95,9 +104,21 @@ struct ClaudeAPICreditMeasuredTests {
         #expect(line.spoken.contains("signed out"))
     }
 
-    private func snapshot(amount: String = "200") throws -> QuotaSnapshot {
+    @Test("A confirmed sign-out replaces a cached claude.ai credit; the Console's lines stay")
+    func signedOutOutranksCachedCredit() throws {
+        let wallet = WalletPresentation(snapshots: [try snapshot()], now: now,
+                                        console: try console(remaining: 0), claudeWebSignedOut: true)
+        let apiCredit = wallet.rows.filter { $0.title == "API Credit" }
+        #expect(apiCredit.count == 1)
+        #expect(apiCredit.first?.id == "claude.monthly-credit.signed-out")
+        #expect(apiCredit.first?.figure == "Signed out")
+        #expect(wallet.rows.contains { $0.title == "Claude Console subscription API grant" })
+        #expect(wallet.rows.contains { $0.title.hasPrefix("Claude Console total balance") })
+    }
+
+    private func snapshot(amount: String = "200", nextGrant: String = "2026-10-01T00:00:00Z") throws -> QuotaSnapshot {
         let credit = try #require(try ClaudeMonthlyCredit.decode(Data(
-            #"{"status":"linked","monthly_credit_usd":"\#(amount)","next_grant_at":"2026-10-01T00:00:00Z"}"#.utf8),
+            #"{"status":"linked","monthly_credit_usd":"\#(amount)","next_grant_at":"\#(nextGrant)"}"#.utf8),
             now: now))
         var snapshot = QuotaSnapshot(id: "claude", vendorId: .claude, displayName: "Claude",
             category: .aiSubscriptions, metric: .subscription(tierName: nil, renewalDate: nil),

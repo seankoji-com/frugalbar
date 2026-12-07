@@ -155,6 +155,9 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
 
     private func checkAccount() async {
         let generation = state.generation
+        // A billing observation landing while this check runs is newer
+        // evidence; the check's answer is then dropped.
+        let evidence = state.signInEvidence
         let evaluation = ClaudeMonthlyCreditEvaluation()
         pendingRead = evaluation
         defer { if pendingRead === evaluation { pendingRead = nil } }
@@ -167,20 +170,26 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
             }
         }
         guard !Task.isCancelled, isEnabled, state.generation == generation else { return }
-        state.recordAccountCheck(text)
+        state.recordAccountCheck(text, startedAt: evidence)
     }
 
     /// The signed-in account alone, projected to its UUID; `{signedOut:true}`
-    /// only when claude.ai itself answers that no one is signed in (a 401, or
-    /// a 403 carrying its JSON error). A firewall's HTML 403 or a failed
-    /// request is no answer.
+    /// only when claude.ai itself says the session is not authenticated: a
+    /// 401, or a 403 whose JSON error is an `authentication_error` or names
+    /// `account_session_invalid`. A firewall page, a malformed body, another
+    /// denial or a failed request is no answer.
     private static let accountQuery = #"""
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4000);
     try {
       const r = await fetch('/api/account', {credentials: 'same-origin', signal: controller.signal});
-      if (r.status === 401 || (r.status === 403 && /json/i.test(r.headers.get('Content-Type') || ''))) {
-        return JSON.stringify({signedOut: true});
+      if (r.status === 401) return JSON.stringify({signedOut: true});
+      if (r.status === 403) {
+        let e = null;
+        try { const p = await r.json(); e = p && p.error; } catch (_) {}
+        const ended = !!e && (e.type === 'authentication_error'
+          || (!!e.details && e.details.error_code === 'account_session_invalid'));
+        return JSON.stringify(ended ? {signedOut: true} : {});
       }
       if (!r.ok) return JSON.stringify({});
       const p = await r.json();
@@ -203,8 +212,14 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
     const who = async () => {
       try {
         const r = await fetch('/api/account', {credentials: 'same-origin', signal: controller.signal});
-        if (r.status === 401 || (r.status === 403 && /json/i.test(r.headers.get('Content-Type') || ''))) {
-          return {signedOut: true};
+        if (r.status === 401) return {signedOut: true};
+        if (r.status === 403) {
+          // Only claude.ai's own "not authenticated" error is a sign-out.
+          let e = null;
+          try { const p = await r.json(); e = p && p.error; } catch (_) {}
+          const ended = !!e && (e.type === 'authentication_error'
+            || (!!e.details && e.details.error_code === 'account_session_invalid'));
+          return ended ? {signedOut: true} : null;
         }
         if (!r.ok) return null;
         const p = await r.json();
@@ -295,19 +310,34 @@ struct ClaudeMonthlyCreditSessionState {
     /// a sign-out.
     private(set) var signedOut: Bool?
 
+    /// Counts every definitive sign-in answer recorded. An account check
+    /// started before a newer answer arrived is older evidence and is dropped.
+    private(set) var signInEvidence = 0
+
     /// `accountQuery`'s answer when the page never published a billing query
-    /// (after a relaunch with an ended session it never does).
-    mutating func recordAccountCheck(_ text: String?) {
+    /// (after a relaunch with an ended session it never does). `startedAt`
+    /// is `signInEvidence` when the check began.
+    mutating func recordAccountCheck(_ text: String?, startedAt: Int? = nil) {
+        if let startedAt, startedAt != signInEvidence { return }
         let read = text?.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) }
         recordSignIn(reads: [read])
     }
 
+    /// `reads` in the order they were made; the newest definitive one decides.
     private mutating func recordSignIn(reads: [Any?]) {
-        if reads.contains(where: { ($0 as? [String: Any])?["signedOut"] as? Bool == true }) {
-            signedOut = true
-        } else if reads.contains(where: { Self.account($0) != nil }) {
-            signedOut = false
+        for read in reads.reversed() {
+            if (read as? [String: Any])?["signedOut"] as? Bool == true {
+                recordSignIn(true); return
+            }
+            if Self.account(read) != nil {
+                recordSignIn(false); return
+            }
         }
+    }
+
+    private mutating func recordSignIn(_ out: Bool) {
+        signedOut = out
+        signInEvidence += 1
     }
 
     /// The identity of the credit on screen: its verified account paired with
@@ -351,7 +381,7 @@ struct ClaudeMonthlyCreditSessionState {
             verifiedAccount = nil
             verificationPending = true
             // The billing component only fetches for a signed-in account.
-            signedOut = false
+            recordSignIn(false)
         }
     }
 

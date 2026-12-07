@@ -1041,20 +1041,30 @@ different pools.
 (7 Dec 2026) wants the calendar kept as the line's even-use tick and the fill
 to be spend: $200 left reads 0% used, $0 left 100% and exhausted. The fill
 comes only from the connected Console's current `subscription_api_credit`
-tranche (`WalletPresentation.consoleGrant`), and only when its granted amount
-equals `monthly_credit_usd` in USD. The billing payload names no Console
-organisation, so the program id and the amount are the evidence. A balance with
-no such tranche, or a tranche of another amount, leaves the calendar meter
-unfilled. The merged line replaces the Console's own grant line, so one grant is
-not drawn twice. A carried-over half on either side tags it LAST READING.
+tranche (`WalletPresentation.consoleGrant`). The billing payload names no
+Console organisation, so three facts stand in for the link: the program id, a
+granted amount equal to `monthly_credit_usd` in USD, and a cycle that lines up
+with the billing page's (the grant expires at `next_grant_at`, or was granted at
+the start of the month ending there, within a day). The amount alone let another
+organisation's same-size grant fill the line. Without all three, the calendar
+meter stays unfilled and the Console keeps its own grant line. Whether the live
+tranche's dates meet the cycle test is not yet observed; if they do not, the
+line simply stays unfilled. The merged line replaces the Console's own grant
+line, so one grant is not drawn twice. A carried-over half on either side tags
+it LAST READING.
 
 **A signed-out claude.ai session is a line, not a gap.** After a relaunch with
 an ended session the billing page lands on sign-in and never publishes its
 query, so the API Credit line used to vanish without explanation. The session
 asks `/api/account` (`accountQuery`) and records `signedOut` only on claude.ai's
-own answer: a 401, or a 403 carrying its JSON error. A firewall's HTML 403,
-a timeout or an unreadable body changes nothing. The Wallet then draws "API
-Credit · Signed out" with the sign-in remedy. FrugalBar cannot renew the
+own answer: a 401, or a 403 whose JSON error is an `authentication_error` or
+names `account_session_invalid`. A firewall page, a malformed body, another
+denial or a timeout changes nothing; `refreshQuery`'s account reads use the same
+rule. The newest definitive answer decides (a bracket that starts signed out and
+ends signed in is signed in), and a standalone check that finishes after newer
+evidence (`signInEvidence`) is dropped. The Wallet then draws "API Credit ·
+Signed out" with the sign-in remedy, in place of any credit the session cached
+before the sign-out; the Console's own lines stay. FrugalBar cannot renew the
 session: WebKit holds the cookie, and this app never reads it.
 
 **One money rule, and it is `MoneyText.format`.** `.formatted(.currency(code:))`

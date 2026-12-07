@@ -66,6 +66,36 @@ struct ClaudeMonthlyCreditSignInTests {
         #expect(state.signedOut == false)
     }
 
+    @Test("The newest account answer in a bracketed read decides, not the oldest")
+    func newestAnswerWins() {
+        var state = ClaudeMonthlyCreditSessionState()
+        state.observe(text: linked, query: query, retryAfter: nil, now: now)
+        // Signed out when the read began, signed in again by its end.
+        state.completeRead(text: #"{"before":{"signedOut":true},"after":{"uuid":"\#(account)"},"billing":{"_failed":true}}"#,
+                           query: query, generation: state.generation, now: now)
+        #expect(state.signedOut == false)
+        state.completeRead(text: #"{"before":{"uuid":"\#(account)"},"after":{"signedOut":true},"billing":{"_failed":true}}"#,
+                           query: query, generation: state.generation, now: now)
+        #expect(state.signedOut == true)
+        // An unanswered later read leaves the earlier answer to decide.
+        state.completeRead(text: #"{"before":{"uuid":"\#(account)"},"after":null,"billing":{"_failed":true}}"#,
+                           query: query, generation: state.generation, now: now)
+        #expect(state.signedOut == false)
+    }
+
+    @Test("An account check that finishes after newer sign-in evidence is discarded")
+    func staleCheckDiscarded() {
+        var state = ClaudeMonthlyCreditSessionState()
+        let started = state.signInEvidence
+        // While the check was in flight, the page published its billing query.
+        state.observe(text: linked, query: query, retryAfter: nil, now: now)
+        state.recordAccountCheck(#"{"signedOut":true}"#, startedAt: started)
+        #expect(state.signedOut == false)
+        let current = state.signInEvidence
+        state.recordAccountCheck(#"{"signedOut":true}"#, startedAt: current)
+        #expect(state.signedOut == true)
+    }
+
     @Test("Disconnecting forgets the verdict")
     func resetForgets() {
         var state = ClaudeMonthlyCreditSessionState()

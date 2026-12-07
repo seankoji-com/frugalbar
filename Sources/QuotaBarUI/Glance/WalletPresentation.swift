@@ -188,13 +188,16 @@ struct WalletPresentation: Equatable, Sendable {
                     spoken: "\(titled(provider)) API credit, \(status.label). \(status.detail)",
                     compactTitleAccount: account))
             }
-            if let credit = p.monthlyCredit, let console,
+            // A confirmed sign-out outranks the credit this session cached
+            // before it ended: the signed-out line below replaces it.
+            let monthlyCredit = claudeWebSignedOut ? nil : p.monthlyCredit
+            if let credit = monthlyCredit, let console,
                let grant = Self.consoleGrant(for: snapshot.monthlyAPICredit, in: console, now: now) {
                 consoleGrantDrawn = true
                 rows.append(Self.measuredMonthlyCreditRow(
                     credit, grant: grant, console: console, consoleFailure: consoleFailure,
                     id: snapshot.id + "#console", provider: titled(provider), account: account, now: now))
-            } else if let credit = p.monthlyCredit {
+            } else if let credit = monthlyCredit {
                 rows.append(Row(
                     id: snapshot.id + "#console", vendor: snapshot.vendorId,
                     title: credit.title,
@@ -266,7 +269,7 @@ struct WalletPresentation: Equatable, Sendable {
             rows.append(Self.googleRow(account: googleAccount, grant: googleGrant, failure: googleFailure,
                                        isReading: googleIsReading, now: now))
         }
-        if claudeWebSignedOut, !rows.contains(where: { $0.vendor == .claude && $0.id.hasSuffix("#console") }) {
+        if claudeWebSignedOut {
             let remedy = "Sign in to claude.ai again in Settings → Claude monthly API credit."
             rows.append(Row(id: "claude.monthly-credit.signed-out", vendor: .claude, title: "API Credit",
                             detail: remedy, figure: "Signed out", tone: .unknown,
@@ -356,15 +359,27 @@ struct WalletPresentation: Equatable, Sendable {
     }
 
     /// The Console's current subscription grant when it is the grant the
-    /// claude.ai billing page describes: the Console names it the
-    /// subscription's API credit (`subscription_api_credit`) and it was granted
-    /// in the same amount. Anything less is not evidence of the same pool, and
-    /// the line then keeps its calendar meter with no fill.
+    /// claude.ai billing page describes. The billing payload names no Console
+    /// organisation, so three facts stand in for that link: the Console calls
+    /// it the subscription's API credit (`subscription_api_credit`), it was
+    /// granted in the same USD amount, and its cycle lines up with the billing
+    /// page's (it expires at the next grant, or was granted at the start of the
+    /// month ending there, within a day). Another account's grant of the same
+    /// size is on another billing anchor. Anything less is not evidence of the
+    /// same pool: the line keeps its calendar meter and the Console keeps its
+    /// own grant line.
     static func consoleGrant(for monthly: ClaudeMonthlyCredit?, in console: ClaudeConsoleCredit,
-                             now: Date) -> ClaudeConsoleCredit.Grant? {
-        guard let monthly, console.currency == "USD", let grant = console.subscriptionGrant(at: now),
-              grant.original == monthly.amountUSD else { return nil }
-        return grant
+                             now: Date, calendar: Calendar = .current) -> ClaudeConsoleCredit.Grant? {
+        guard let monthly, let next = monthly.nextGrantAt, console.currency == "USD",
+              let grant = console.subscriptionGrant(at: now), grant.original == monthly.amountUSD else { return nil }
+        let tolerance: TimeInterval = 86_400
+        let endsWithCycle = abs(grant.expiresAt.timeIntervalSince(next)) <= tolerance
+        let startsWithCycle = grant.grantedAt.flatMap { start in
+            DualBarMetrics.monthWindowLength(endingAt: next, calendar: calendar).map {
+                abs(start.timeIntervalSince(next.addingTimeInterval(-$0))) <= tolerance
+            }
+        } ?? false
+        return endsWithCycle || startsWithCycle ? grant : nil
     }
 
     /// The API Credit line with its fill measured by the Console: the used
