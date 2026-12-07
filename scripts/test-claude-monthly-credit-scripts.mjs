@@ -10,7 +10,10 @@ const refresh = source.match(/private static let refreshQuery = #"""([\s\S]*?)""
 const payload = {
   status: 'linked', monthly_credit_usd: '12.34', next_grant_at: '2027-02-15T14:49:22Z',
   granted_total_usd: '999', private_account_field: 'excluded',
+  linked_organization: { uuid: 'BBBBBBBB-1111-4111-8111-111111111111', name: 'Private Org', note: 'not-a-uuid' },
 };
+// Only UUID-shaped strings from the link cross, lower-cased; no names.
+const linkedIDs = ['bbbbbbbb-1111-4111-8111-111111111111'];
 const messages = [];
 const window = {
   fetch: async response => response,
@@ -27,6 +30,8 @@ assert.equal(messages[0].generation, 'test-generation');
 assert.equal(JSON.parse(messages[0].payload).monthly_credit_usd, '12.34');
 assert.equal('private_account_field' in JSON.parse(messages[0].payload), false);
 assert.equal('granted_total_usd' in JSON.parse(messages[0].payload), false);
+assert.deepEqual(JSON.parse(messages[0].payload).org_uuids, linkedIDs);
+assert.equal(messages[0].payload.includes('Private Org'), false);
 for (const url of [
   endpoint.replace('claude.ai', 'other.test'),
   endpoint.replace('/link-state', '/other'),
@@ -69,6 +74,8 @@ assert.equal(JSON.stringify(result).includes('private@example.test'), false);
 assert.equal(result.billing.monthly_credit_usd, '12.34');
 assert.equal('private_account_field' in result.billing, false);
 assert.equal('granted_total_usd' in result.billing, false);
+assert.deepEqual(result.billing.org_uuids, linkedIDs);
+assert.equal(JSON.stringify(result).includes('Private Org'), false);
 assert.ok(options.every(o => o.credentials === 'same-origin' && o.signal.aborted === false));
 assert.equal(options[1].frugalbarOwnRead, true);
 timer();

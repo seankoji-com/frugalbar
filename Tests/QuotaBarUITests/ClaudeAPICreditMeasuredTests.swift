@@ -65,14 +65,16 @@ struct ClaudeAPICreditMeasuredTests {
         }
         #expect(other.rows.contains { $0.title == "Claude Console subscription API grant" })
 
-        // Same program and amount but another billing cycle: another
-        // organisation's grant, never evidence of this one.
-        let otherCycle = WalletPresentation(snapshots: [try snapshot(nextGrant: "2026-10-15T00:00:00Z")], now: now,
-                                            console: try console(remaining: 0))
-        guard case .elapsed? = otherCycle.rows.first(where: { $0.title == "API Credit" })?.meter else {
-            Issue.record("A grant from another billing cycle must not fill the line"); return
+        // Same program, amount and dates, but claude.ai's link names another
+        // organisation: that organisation's grant, never evidence of this one.
+        for linked in [["00000000-0000-4000-8000-0000000000ff"], []] {
+            let otherOrg = WalletPresentation(snapshots: [try snapshot(linkedOrganizations: linked)], now: now,
+                                              console: try console(remaining: 0))
+            guard case .elapsed? = otherOrg.rows.first(where: { $0.title == "API Credit" })?.meter else {
+                Issue.record("A grant claude.ai's link does not name must not fill the line"); return
+            }
+            #expect(otherOrg.rows.contains { $0.title == "Claude Console subscription API grant" })
         }
-        #expect(otherCycle.rows.contains { $0.title == "Claude Console subscription API grant" })
 
         // A balance with no subscription grant says nothing about this grant.
         let bare = WalletPresentation(snapshots: [try snapshot()], now: now,
@@ -116,9 +118,14 @@ struct ClaudeAPICreditMeasuredTests {
         #expect(wallet.rows.contains { $0.title.hasPrefix("Claude Console total balance") })
     }
 
-    private func snapshot(amount: String = "200", nextGrant: String = "2026-10-01T00:00:00Z") throws -> QuotaSnapshot {
+    /// `linkedOrganizations`: the UUIDs claude.ai's link-state payload named.
+    /// Defaults to the connected Console organisation, upper-cased as a
+    /// vendor might send it.
+    private func snapshot(amount: String = "200",
+                          linkedOrganizations: [String] = ["00000000-0000-4000-8000-000000000010"]) throws -> QuotaSnapshot {
+        let ids = linkedOrganizations.map { "\"\($0.uppercased())\"" }.joined(separator: ",")
         let credit = try #require(try ClaudeMonthlyCredit.decode(Data(
-            #"{"status":"linked","monthly_credit_usd":"\#(amount)","next_grant_at":"\#(nextGrant)"}"#.utf8),
+            #"{"status":"linked","monthly_credit_usd":"\#(amount)","next_grant_at":"2026-10-01T00:00:00Z","org_uuids":[\#(ids)]}"#.utf8),
             now: now))
         var snapshot = QuotaSnapshot(id: "claude", vendorId: .claude, displayName: "Claude",
             category: .aiSubscriptions, metric: .subscription(tierName: nil, renewalDate: nil),

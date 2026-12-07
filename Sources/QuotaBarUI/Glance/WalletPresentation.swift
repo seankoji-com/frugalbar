@@ -359,27 +359,21 @@ struct WalletPresentation: Equatable, Sendable {
     }
 
     /// The Console's current subscription grant when it is the grant the
-    /// claude.ai billing page describes. The billing payload names no Console
-    /// organisation, so three facts stand in for that link: the Console calls
-    /// it the subscription's API credit (`subscription_api_credit`), it was
-    /// granted in the same USD amount, and its cycle lines up with the billing
-    /// page's (it expires at the next grant, or was granted at the start of the
-    /// month ending there, within a day). Another account's grant of the same
-    /// size is on another billing anchor. Anything less is not evidence of the
-    /// same pool: the line keeps its calendar meter and the Console keeps its
-    /// own grant line.
+    /// claude.ai billing page describes. The link is claude.ai's own: its
+    /// link-state payload must name the connected Console organisation's UUID
+    /// (`ClaudeMonthlyCredit.linkedOrganizationIDs`). Amounts and dates are not
+    /// identity: another organisation's grant can match both. The grant must
+    /// also be the Console's `subscription_api_credit` tranche in USD for the
+    /// same amount, so the line's "$X left" is a figure of the grant it names.
+    /// Anything less leaves the line's calendar meter unfilled and the Console
+    /// keeps its own grant line.
     static func consoleGrant(for monthly: ClaudeMonthlyCredit?, in console: ClaudeConsoleCredit,
-                             now: Date, calendar: Calendar = .current) -> ClaudeConsoleCredit.Grant? {
-        guard let monthly, let next = monthly.nextGrantAt, console.currency == "USD",
+                             now: Date) -> ClaudeConsoleCredit.Grant? {
+        guard let monthly,
+              monthly.linkedOrganizationIDs.contains(console.organization.id.uuidString.lowercased()),
+              console.currency == "USD",
               let grant = console.subscriptionGrant(at: now), grant.original == monthly.amountUSD else { return nil }
-        let tolerance: TimeInterval = 86_400
-        let endsWithCycle = abs(grant.expiresAt.timeIntervalSince(next)) <= tolerance
-        let startsWithCycle = grant.grantedAt.flatMap { start in
-            DualBarMetrics.monthWindowLength(endingAt: next, calendar: calendar).map {
-                abs(start.timeIntervalSince(next.addingTimeInterval(-$0))) <= tolerance
-            }
-        } ?? false
-        return endsWithCycle || startsWithCycle ? grant : nil
+        return grant
     }
 
     /// The API Credit line with its fill measured by the Console: the used

@@ -96,6 +96,35 @@ struct ClaudeMonthlyCreditSignInTests {
         #expect(state.signedOut == true)
     }
 
+    @Test("A bracketed read that finishes after newer sign-in evidence keeps that evidence")
+    func staleBracketDiscarded() {
+        var state = ClaudeMonthlyCreditSessionState()
+        state.observe(text: linked, query: query, retryAfter: nil, now: now)
+        let started = state.signInEvidence
+        // The page's own billing fetch lands while the bracketed read runs.
+        state.observe(text: linked, query: query, retryAfter: nil, now: now)
+        state.completeRead(text: #"{"before":{"signedOut":true},"after":{"signedOut":true},"billing":{"_failed":true}}"#,
+                           query: query, generation: state.generation, now: now, signInEvidenceAtStart: started)
+        #expect(state.signedOut == false)
+    }
+
+    @Test("A billing body with no recognised fields is not evidence of a sign-in")
+    func unrecognisedBodyKeepsVerdict() {
+        var state = ClaudeMonthlyCreditSessionState()
+        state.recordAccountCheck(#"{"signedOut":true}"#)
+        state.observe(text: "{}", query: query, retryAfter: nil, now: now)
+        #expect(state.signedOut == true)
+    }
+
+    @Test("The link-state UUIDs the page published ride the credit, lower-cased and validated")
+    func linkedOrganizations() throws {
+        let text = #"{"status":"linked","monthly_credit_usd":"200","org_uuids":["AAAAAAAA-0000-4000-8000-000000000001","not-a-uuid"]}"#
+        let credit = try #require(try ClaudeMonthlyCredit.decode(Data(text.utf8), now: now))
+        #expect(credit.linkedOrganizationIDs == ["aaaaaaaa-0000-4000-8000-000000000001"])
+        let bare = try #require(try ClaudeMonthlyCredit.decode(Data(linked.utf8), now: now))
+        #expect(bare.linkedOrganizationIDs.isEmpty)
+    }
+
     @Test("Disconnecting forgets the verdict")
     func resetForgets() {
         var state = ClaudeMonthlyCreditSessionState()

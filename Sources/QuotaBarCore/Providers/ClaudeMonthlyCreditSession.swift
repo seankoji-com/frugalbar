@@ -133,6 +133,7 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
             return state.credit
         }
         let generation = state.generation
+        let evidence = state.signInEvidence
         let evaluation = ClaudeMonthlyCreditEvaluation()
         pendingRead = evaluation
         defer { if pendingRead === evaluation { pendingRead = nil } }
@@ -148,7 +149,8 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
                 }
         }
         guard !Task.isCancelled, isEnabled else { return nil }
-        state.completeRead(text: text, query: query, generation: generation, now: now)
+        state.completeRead(text: text, query: query, generation: generation, now: now,
+                           signInEvidenceAtStart: evidence)
         guard state.generation == generation else { return nil }
         return state.credit
     }
@@ -227,6 +229,16 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
         return typeof a.uuid === 'string' ? {uuid: a.uuid} : null;
       } catch (_) { return null; }
     };
+    // Every UUID-shaped string in the link payload, lower-cased; no names.
+    const uuids = (value, depth = 0, out = new Set()) => {
+      if (value == null || depth > 4) return out;
+      if (typeof value === 'string') {
+        if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) out.add(value.toLowerCase());
+      } else if (typeof value === 'object') {
+        for (const v of Object.values(value).slice(0, 64)) uuids(v, depth + 1, out);
+      }
+      return out;
+    };
     try {
       const before = await who();
       let billing;
@@ -239,7 +251,8 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
         else {
           const p = await r.json();
           billing = {status:p.status,monthly_credit_usd:p.monthly_credit_usd,
-            next_grant_at:p.next_grant_at,grant_due:p.grant_due,grants_held_reason:p.grants_held_reason};
+            next_grant_at:p.next_grant_at,grant_due:p.grant_due,grants_held_reason:p.grants_held_reason,
+            org_uuids:[...uuids(p)]};
         }
       } catch (_) { billing = {_failed: true}; }
       const after = await who();
@@ -265,6 +278,16 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
     private static let observer = #"""
     (() => {
       const generation = "__SESSION_GENERATION__";
+      // Every UUID-shaped string in the link payload, lower-cased; no names.
+      const uuids = (value, depth = 0, out = new Set()) => {
+        if (value == null || depth > 4) return out;
+        if (typeof value === 'string') {
+          if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) out.add(value.toLowerCase());
+        } else if (typeof value === 'object') {
+          for (const v of Object.values(value).slice(0, 64)) uuids(v, depth + 1, out);
+        }
+        return out;
+      };
       const original = window.fetch;
       window.fetch = async function(...args) {
         const response = await original.apply(this, args);
@@ -276,7 +299,8 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
             if (response.ok) {
               const p = await response.clone().json();
               const payload = JSON.stringify({status: p.status, monthly_credit_usd: p.monthly_credit_usd,
-                next_grant_at: p.next_grant_at, grant_due: p.grant_due, grants_held_reason: p.grants_held_reason});
+                next_grant_at: p.next_grant_at, grant_due: p.grant_due, grants_held_reason: p.grants_held_reason,
+                org_uuids: [...uuids(p)]});
               window.webkit.messageHandlers.monthlyCredit.postMessage({generation, query: u.pathname + u.search, payload});
             } else {
               window.webkit.messageHandlers.monthlyCredit.postMessage({generation, query: u.pathname + u.search, payload: '{"_failed":true}', retryAfter: response.headers.get('Retry-After') || ''});
@@ -380,13 +404,21 @@ struct ClaudeMonthlyCreditSessionState {
         if apply(text: text, now: now) {
             verifiedAccount = nil
             verificationPending = true
-            // The billing component only fetches for a signed-in account.
-            recordSignIn(false)
+            // The billing component only fetches for a signed-in account, but
+            // only a body that is recognisably its billing answer says so: an
+            // empty or unrelated 200 is no sign-in.
+            if Self.isBillingAnswer(text) { recordSignIn(false) }
         }
     }
 
+    static func isBillingAnswer(_ text: String) -> Bool {
+        let body = text.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        return body?["status"] is String
+    }
+
     /// FrugalBar's own read: `{before, after, billing}` from `refreshQuery`.
-    mutating func completeRead(text: String?, query: String, generation: UUID, now: Date) {
+    mutating func completeRead(text: String?, query: String, generation: UUID, now: Date,
+                               signInEvidenceAtStart: Int? = nil) {
         guard self.generation == generation, self.query == query else { return }
         let envelope = text?.data(using: .utf8)
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -411,7 +443,11 @@ struct ClaudeMonthlyCreditSessionState {
             // later read happened to succeed.
             verifiedAccount = nil
         }
-        recordSignIn(reads: [envelope?["before"], envelope?["after"]])
+        // A billing observation that landed while this read ran is newer
+        // evidence than either of its account reads.
+        if signInEvidenceAtStart.map({ $0 == signInEvidence }) ?? true {
+            recordSignIn(reads: [envelope?["before"], envelope?["after"]])
+        }
         verificationPending = false
     }
 
