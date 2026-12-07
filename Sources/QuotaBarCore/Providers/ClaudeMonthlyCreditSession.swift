@@ -108,6 +108,14 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
     }
 
     private func readCredit(now: Date) async -> ClaudeMonthlyCredit? {
+        // A confirmed sign-out is re-checked on its own cadence, ahead of the
+        // billing throttle and any billing Retry-After: after a sign-in in
+        // Settings, the account answer is what clears the line.
+        if state.accountCheckDue(now: now), pendingRead == nil, !webView.isLoading,
+           webView.url?.scheme == "https", webView.url?.host == "claude.ai" {
+            state.noteAccountCheck(at: now)
+            await checkAccount(startedAt: now)
+        }
         if let retryNotBefore = state.retryNotBefore, now < retryNotBefore { return state.credit }
         // A credit the page fetched on its own carries no verified account;
         // the next read verifies it rather than waiting out the five minutes.
@@ -118,11 +126,13 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
             if webView.url == nil {
                 // Loading is not a read: the next poll asks who is signed in.
                 webView.load(URLRequest(url: URL(string: "https://claude.ai/settings/billing")!))
-            } else if webView.url?.scheme == "https", webView.url?.host == "claude.ai", !webView.isLoading {
+            } else if webView.url?.scheme == "https", webView.url?.host == "claude.ai", !webView.isLoading,
+                      state.accountCheckedAt != now {
                 // An ended session lands on claude.ai's sign-in page, whose
                 // billing component never runs, so nothing else would say why
                 // the line is missing.
                 state.attemptedAt = now
+                state.noteAccountCheck(at: now)
                 await checkAccount(startedAt: now)
             }
             return state.credit
@@ -182,7 +192,7 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
     const timer = setTimeout(() => controller.abort(), 4000);
     try {
       const r = await fetch('/api/account', {credentials: 'same-origin', signal: controller.signal});
-      const at = Date.now();
+      const at = performance.timeOrigin + performance.now();
       if (r.status === 401) return JSON.stringify({signedOut: true, at});
       if (r.status === 403) {
         let e = null;
@@ -214,7 +224,7 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
         const r = await fetch('/api/account', {credentials: 'same-origin', signal: controller.signal});
         // When the answer arrived, so the session can order it against a
         // billing observation that landed during this read.
-        const at = Date.now();
+        const at = performance.timeOrigin + performance.now();
         if (r.status === 401) return {signedOut: true, at};
         if (r.status === 403) {
           // Only claude.ai's own "not authenticated" error is a sign-out.
@@ -262,7 +272,11 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.queryItems?.contains(where: { $0.name == "include_candidates" && $0.value == "false" }) == true,
               let text = body["payload"] else { return }
-        state.observe(text: text, query: path, retryAfter: body["retryAfter"], now: Date())
+        // The page's own arrival time orders this answer against account
+        // answers; delivery through the bridge can lag it.
+        let arrived = body["at"].flatMap(Double.init).flatMap { $0.isFinite ? $0 : nil }
+            .map { Date(timeIntervalSince1970: $0 / 1000) }
+        state.observe(text: text, query: path, retryAfter: body["retryAfter"], now: Date(), arrivedAt: arrived)
     }
 
     private static let observer = #"""
@@ -271,6 +285,9 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
       const original = window.fetch;
       window.fetch = async function(...args) {
         const response = await original.apply(this, args);
+        // When the billing answer arrived, on the same document clock as the
+        // account answers, so a slow message bridge cannot reorder them.
+        const at = performance.timeOrigin + performance.now();
         if (args[1] && args[1].frugalbarOwnRead === true) return response;
         try {
           const u = new URL(response.url);
@@ -280,7 +297,7 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
               const p = await response.clone().json();
               const payload = JSON.stringify({status: p.status, monthly_credit_usd: p.monthly_credit_usd,
                 next_grant_at: p.next_grant_at, grant_due: p.grant_due, grants_held_reason: p.grants_held_reason});
-              window.webkit.messageHandlers.monthlyCredit.postMessage({generation, query: u.pathname + u.search, payload});
+              window.webkit.messageHandlers.monthlyCredit.postMessage({generation, query: u.pathname + u.search, payload, at: String(at)});
             } else {
               window.webkit.messageHandlers.monthlyCredit.postMessage({generation, query: u.pathname + u.search, payload: '{"_failed":true}', retryAfter: response.headers.get('Retry-After') || ''});
             }
@@ -319,6 +336,19 @@ struct ClaudeMonthlyCreditSessionState {
     /// its account answers may be the older one.
     private(set) var signInEvidenceAt: Date?
 
+    /// When the last standalone account check ran. While signed out the
+    /// session asks again at most once a minute on its own cadence, so a
+    /// sign-in in Settings clears "Signed out" even while billing reads are
+    /// throttled or backing off (the account endpoint is not the billing one).
+    private(set) var accountCheckedAt: Date?
+
+    func accountCheckDue(now: Date) -> Bool {
+        guard signedOut == true else { return false }
+        return accountCheckedAt.map { now.timeIntervalSince($0) >= 60 } ?? true
+    }
+
+    mutating func noteAccountCheck(at now: Date) { accountCheckedAt = now }
+
     /// `accountQuery`'s answer when the page never published a billing query
     /// (after a relaunch with an ended session it never does). `now` is when
     /// the check began, the time of an answer that carries none.
@@ -331,7 +361,7 @@ struct ClaudeMonthlyCreditSessionState {
     /// timed by its own `at` (ms since 1970) or else by `started`.
     private mutating func recordSignIn(reads: [Any?], started: Date) {
         for read in reads.reversed() {
-            let at = ((read as? [String: Any])?["at"] as? Double)
+            let at = ((read as? [String: Any])?["at"] as? Double).flatMap { $0.isFinite ? $0 : nil }
                 .map { Date(timeIntervalSince1970: $0 / 1000) } ?? started
             if (read as? [String: Any])?["signedOut"] as? Bool == true {
                 recordSignIn(true, at: at); return
@@ -381,7 +411,10 @@ struct ClaudeMonthlyCreditSessionState {
 
     /// The page's own billing fetch. Nothing says who was signed in when it
     /// ran, so a credit it replaces is unattributed until verified.
-    mutating func observe(text: String, query: String, retryAfter: String?, now: Date) {
+    /// `arrivedAt` is the page's own time for the answer (the same document
+    /// clock the account answers carry); `now`, when it reached Swift, stands
+    /// in only when the page sent none.
+    mutating func observe(text: String, query: String, retryAfter: String?, now: Date, arrivedAt: Date? = nil) {
         if self.query != query { credit = nil; verifiedAccount = nil }
         self.query = query
         attemptedAt = now
@@ -392,7 +425,7 @@ struct ClaudeMonthlyCreditSessionState {
             // Only a decoded linked entitlement is evidence of a sign-in: an
             // empty body or an unrecognised status ("error") is not. Any other
             // signed-in state reaches the bracketed read's account answers.
-            if credit != nil { recordSignIn(false, at: now) }
+            if credit != nil { recordSignIn(false, at: arrivedAt ?? now) }
         }
     }
 

@@ -1054,12 +1054,17 @@ asks `/api/account` (`accountQuery`) and records `signedOut` only on claude.ai's
 own answer: a 401, or a 403 whose JSON error is an `authentication_error` or
 names `account_session_invalid`. A firewall page, a malformed body, another
 denial or a timeout changes nothing; `refreshQuery`'s account reads use the same
-rule. Answers are ordered by when they arrived (`at`, stamped in the page as each
-`/api/account` response lands; `signInEvidenceAt`), not by when their callbacks
-ran: a billing observation that landed mid-read outranks only the answers before
-it, and a later 401 in the same read still counts. Only a decoded linked
-entitlement counts as sign-in evidence from the page's own billing fetch; an
-empty body or an unrecognised status does not. The Wallet then draws "API
+rule. Answers are ordered by when they arrived in the page (`at`, read from the
+document's monotonic clock, `performance.timeOrigin + performance.now()`, as each
+`/api/account` or billing response lands; `signInEvidenceAt`), never by when
+their callbacks ran or their messages reached Swift: the message bridge can
+deliver a billing answer after a newer 401. A billing observation that landed
+mid-read outranks only the answers before it, and a later 401 in the same read
+still counts. Only a decoded linked entitlement counts as sign-in evidence from
+the page's own billing fetch; an empty body or an unrecognised status does not.
+While signed out, the account is re-checked at most once a minute
+(`accountCheckDue`), ahead of the billing throttle and any billing
+`Retry-After`, so a sign-in in Settings clears the line. The Wallet then draws "API
 Credit · Signed out" with the sign-in remedy, in place of any credit the session
 cached before the sign-out; the Console's own lines stay. FrugalBar cannot renew
 the session: WebKit holds the cookie, and this app never reads it.

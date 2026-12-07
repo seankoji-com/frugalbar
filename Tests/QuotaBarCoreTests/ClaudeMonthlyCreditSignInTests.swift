@@ -127,6 +127,31 @@ struct ClaudeMonthlyCreditSignInTests {
         #expect(state.signedOut == true)
     }
 
+    @Test("A billing answer delivered late is timed by when it arrived in the page")
+    func delayedBillingDelivery() {
+        var state = ClaudeMonthlyCreditSessionState()
+        state.recordAccountCheck(named(0), now: at(0))
+        // Billing arrived in the page at 1, a 401 at 2, and the billing
+        // message reached Swift only at 3.
+        state.recordAccountCheck(out(2), now: at(2))
+        state.observe(text: linked, query: query, retryAfter: nil, now: at(3), arrivedAt: at(1))
+        #expect(state.signedOut == true)
+    }
+
+    @Test("While signed out the account is re-checked once a minute, whatever billing's backoff")
+    func accountCheckCadence() {
+        var state = ClaudeMonthlyCreditSessionState()
+        #expect(!state.accountCheckDue(now: at(0)))
+        state.recordAccountCheck(named(0), now: at(0))
+        #expect(!state.accountCheckDue(now: at(0)))
+        state.recordAccountCheck(out(1), now: at(1))
+        #expect(state.accountCheckDue(now: at(1)))
+        state.noteAccountCheck(at: at(1))
+        state.retryNotBefore = at(3600)
+        #expect(!state.accountCheckDue(now: at(30)))
+        #expect(state.accountCheckDue(now: at(61)))
+    }
+
     @Test("Disconnecting forgets the verdict")
     func resetForgets() {
         var state = ClaudeMonthlyCreditSessionState()
