@@ -1070,13 +1070,17 @@ otherwise, so a session that ends during a long billing backoff still shows
 that check; a standalone `/api/account` request runs only when billing cannot
 (`standaloneAccountCheckDue`: no query, the five-minute throttle or a
 `Retry-After`), so the two never stack inside a row's four-second enrichment
-deadline. A clock that stepped back allows a check. The check is also asked
+deadline. Each read takes exactly one step, chosen once
+(`ClaudeMonthlyCreditSessionState.nextStep`): a query that arrives while the
+standalone check runs waits for the next poll. A clock that stepped back allows a check. The check is also asked
 on every store load and refresh (`QuotaStore.claudeWebRecheck`,
 `recheckSignInIfDue`) for any verdict, the unknown one after a relaunch
 included, because the Claude quota poll may never reach this session (a locked
 vault, discovery failing); a hidden Claude is not asked. A sign-out, or a
 different account answering, forgets the cached credit and its verified
-account; only a fresh verified billing read brings one back. The Wallet draws a
+account, and any sign-out inside one read does so even when a later read in
+the same bracket names the same account again (the verdict still follows the
+later answer); only a fresh verified billing read brings one back. The Wallet draws a
 claude.ai credit only while the session vouches for the exact identities it
 carries and the credit was accepted after the last sign-out, account change or
 reconnect (`ClaudeWebStatus.signedIn(identities:acceptedAfter:)`, compared with

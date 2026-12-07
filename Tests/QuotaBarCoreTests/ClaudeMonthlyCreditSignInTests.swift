@@ -213,6 +213,75 @@ struct ClaudeMonthlyCreditSignInTests {
         #expect(!state.standaloneAccountCheckDue(now: at(301)))
     }
 
+    @Test("A sign-out inside one read ends the credit's session even when the same account answers after it")
+    func signOutWithinReadForgetsCredit() {
+        var state = ClaudeMonthlyCreditSessionState()
+        state.observe(text: linked, query: query, retryAfter: nil, now: at(0))
+        state.completeRead(text: #"{"before":\#(named),"after":\#(named),"billing":\#(linked)}"#,
+                           query: query, generation: state.generation, now: at(1))
+        let before = state.observationCounter
+        #expect(state.credit != nil && state.credibleAfter < before)
+        state.completeRead(text: #"{"before":\#(out),"after":\#(named),"billing":{"_failed":true}}"#,
+                           query: query, generation: state.generation, now: at(400))
+        #expect(state.signedOut == false)
+        #expect(state.credit == nil && state.webIdentities == nil)
+        #expect(state.credibleAfter == before)
+
+        // A credit the page fetched on its own has no verified account to
+        // contradict; the sign-out alone ends its session.
+        var unverified = ClaudeMonthlyCreditSessionState()
+        unverified.observe(text: linked, query: query, retryAfter: nil, now: at(0))
+        let fetched = unverified.observationCounter
+        #expect(unverified.credit != nil && unverified.credibleAfter < fetched)
+        unverified.completeRead(text: #"{"before":\#(out),"after":\#(named),"billing":{"_failed":true}}"#,
+                                query: query, generation: unverified.generation, now: at(1))
+        #expect(unverified.credit == nil)
+        #expect(unverified.credibleAfter == fetched)
+    }
+
+    @Test("Each read takes one step: the account check alone, or the billing read whose bracket is the check")
+    func oneStepPerRead() {
+        var state = ClaudeMonthlyCreditSessionState()
+        func step(_ seconds: Double, page: Bool = true, loaded: Bool = true, busy: Bool = false)
+            -> ClaudeMonthlyCreditSessionState.ReadStep {
+            state.nextStep(now: at(seconds), onClaudePage: page, pageLoaded: loaded, readInFlight: busy)
+        }
+        // Never loaded: load, which is not a read.
+        #expect(step(0, page: false, loaded: false) == .loadPage)
+        // Loaded with no query (a sign-in page): the account check.
+        #expect(step(0) == .accountCheck)
+        #expect(step(0, busy: true) == .cached)
+        state.noteAccountCheck(at: at(0))
+        state.recordAccountCheck(named)
+        // A query that arrived during that check is the next read's: billing,
+        // whose bracket is the check, so no standalone check precedes it.
+        state.observe(text: linked, query: query, retryAfter: nil, now: at(1))
+        #expect(step(1) == .billing(query))
+        state.completeRead(text: #"{"before":\#(named),"after":\#(named),"billing":\#(linked)}"#,
+                           query: query, generation: state.generation, now: at(1))
+        state.attemptedAt = at(1)
+        state.noteAccountCheck(at: at(1))
+        // Signed in, billing throttled: no check until five minutes have passed.
+        #expect(step(60) == .cached)
+        state.retryNotBefore = at(86_400)
+        #expect(step(301) == .accountCheck)
+        // Off claude.ai or mid-navigation there is nothing to ask.
+        #expect(step(301, page: false) == .cached)
+    }
+
+    @Test("With no billing query the account check keeps the signed-in five-minute cadence")
+    func noQueryCadence() {
+        var state = ClaudeMonthlyCreditSessionState()
+        func step(_ seconds: Double) -> ClaudeMonthlyCreditSessionState.ReadStep {
+            state.nextStep(now: at(seconds), onClaudePage: true, pageLoaded: true, readInFlight: false)
+        }
+        state.noteAccountCheck(at: at(0))
+        #expect(step(61) == .cached)
+        #expect(step(300) == .accountCheck)
+        state.recordAccountCheck(out)
+        #expect(step(61) == .accountCheck)
+    }
+
     @Test("Disconnecting forgets the verdict")
     func resetForgets() {
         var state = ClaudeMonthlyCreditSessionState()
