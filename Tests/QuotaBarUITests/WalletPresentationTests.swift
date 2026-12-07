@@ -21,7 +21,9 @@ struct WalletPresentationTests {
         let rows = WalletPresentation(snapshots: snapshots, now: now, googleAccount: account, googleGrant: grant).rows
         #expect(Array(rows.dropLast()) == wallet.rows)
         let row = try #require(rows.last)
-        #expect(row.title == "Google Developer Program")
+        // Drawn short so it fits one line (owner, 7 Dec 2026); spoken in full.
+        #expect(row.title == "Dev Program")
+        #expect(row.spoken.hasPrefix("Google Developer Program, grant@example.test"))
         #expect(row.figure == "A$8.25 / A$14.00")
         #expect(row.spoken.contains("grant@example.test"))
         #expect(row.spoken.contains("A$8.25 left of A$14.00 (AUD), Expires"))
