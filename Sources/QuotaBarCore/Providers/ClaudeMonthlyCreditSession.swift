@@ -123,7 +123,7 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
                 // billing component never runs, so nothing else would say why
                 // the line is missing.
                 state.attemptedAt = now
-                await checkAccount()
+                await checkAccount(startedAt: now)
             }
             return state.credit
         }
@@ -133,7 +133,6 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
             return state.credit
         }
         let generation = state.generation
-        let evidence = state.signInEvidence
         let evaluation = ClaudeMonthlyCreditEvaluation()
         pendingRead = evaluation
         defer { if pendingRead === evaluation { pendingRead = nil } }
@@ -149,17 +148,13 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
                 }
         }
         guard !Task.isCancelled, isEnabled else { return nil }
-        state.completeRead(text: text, query: query, generation: generation, now: now,
-                           signInEvidenceAtStart: evidence)
+        state.completeRead(text: text, query: query, generation: generation, now: now)
         guard state.generation == generation else { return nil }
         return state.credit
     }
 
-    private func checkAccount() async {
+    private func checkAccount(startedAt: Date) async {
         let generation = state.generation
-        // A billing observation landing while this check runs is newer
-        // evidence; the check's answer is then dropped.
-        let evidence = state.signInEvidence
         let evaluation = ClaudeMonthlyCreditEvaluation()
         pendingRead = evaluation
         defer { if pendingRead === evaluation { pendingRead = nil } }
@@ -172,31 +167,34 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
             }
         }
         guard !Task.isCancelled, isEnabled, state.generation == generation else { return }
-        state.recordAccountCheck(text, startedAt: evidence)
+        state.recordAccountCheck(text, now: startedAt)
     }
 
     /// The signed-in account alone, projected to its UUID; `{signedOut:true}`
     /// only when claude.ai itself says the session is not authenticated: a
     /// 401, or a 403 whose JSON error is an `authentication_error` or names
     /// `account_session_invalid`. A firewall page, a malformed body, another
-    /// denial or a failed request is no answer.
+    /// denial or a failed request is no answer. A definitive answer carries
+    /// `at`, when it arrived (ms since 1970), so the session can order it
+    /// against billing observations that landed while it was in flight.
     private static let accountQuery = #"""
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4000);
     try {
       const r = await fetch('/api/account', {credentials: 'same-origin', signal: controller.signal});
-      if (r.status === 401) return JSON.stringify({signedOut: true});
+      const at = Date.now();
+      if (r.status === 401) return JSON.stringify({signedOut: true, at});
       if (r.status === 403) {
         let e = null;
         try { const p = await r.json(); e = p && p.error; } catch (_) {}
         const ended = !!e && (e.type === 'authentication_error'
           || (!!e.details && e.details.error_code === 'account_session_invalid'));
-        return JSON.stringify(ended ? {signedOut: true} : {});
+        return JSON.stringify(ended ? {signedOut: true, at} : {});
       }
       if (!r.ok) return JSON.stringify({});
       const p = await r.json();
       const a = (p && p.account) || p || {};
-      return JSON.stringify(typeof a.uuid === 'string' ? {uuid: a.uuid} : {});
+      return JSON.stringify(typeof a.uuid === 'string' ? {uuid: a.uuid, at} : {});
     } catch (_) {
       return JSON.stringify({});
     } finally { clearTimeout(timer); }
@@ -214,30 +212,23 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
     const who = async () => {
       try {
         const r = await fetch('/api/account', {credentials: 'same-origin', signal: controller.signal});
-        if (r.status === 401) return {signedOut: true};
+        // When the answer arrived, so the session can order it against a
+        // billing observation that landed during this read.
+        const at = Date.now();
+        if (r.status === 401) return {signedOut: true, at};
         if (r.status === 403) {
           // Only claude.ai's own "not authenticated" error is a sign-out.
           let e = null;
           try { const p = await r.json(); e = p && p.error; } catch (_) {}
           const ended = !!e && (e.type === 'authentication_error'
             || (!!e.details && e.details.error_code === 'account_session_invalid'));
-          return ended ? {signedOut: true} : null;
+          return ended ? {signedOut: true, at} : null;
         }
         if (!r.ok) return null;
         const p = await r.json();
         const a = (p && p.account) || p || {};
-        return typeof a.uuid === 'string' ? {uuid: a.uuid} : null;
+        return typeof a.uuid === 'string' ? {uuid: a.uuid, at} : null;
       } catch (_) { return null; }
-    };
-    // Every UUID-shaped string in the link payload, lower-cased; no names.
-    const uuids = (value, depth = 0, out = new Set()) => {
-      if (value == null || depth > 4) return out;
-      if (typeof value === 'string') {
-        if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) out.add(value.toLowerCase());
-      } else if (typeof value === 'object') {
-        for (const v of Object.values(value).slice(0, 64)) uuids(v, depth + 1, out);
-      }
-      return out;
     };
     try {
       const before = await who();
@@ -251,8 +242,7 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
         else {
           const p = await r.json();
           billing = {status:p.status,monthly_credit_usd:p.monthly_credit_usd,
-            next_grant_at:p.next_grant_at,grant_due:p.grant_due,grants_held_reason:p.grants_held_reason,
-            org_uuids:[...uuids(p)]};
+            next_grant_at:p.next_grant_at,grant_due:p.grant_due,grants_held_reason:p.grants_held_reason};
         }
       } catch (_) { billing = {_failed: true}; }
       const after = await who();
@@ -278,16 +268,6 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
     private static let observer = #"""
     (() => {
       const generation = "__SESSION_GENERATION__";
-      // Every UUID-shaped string in the link payload, lower-cased; no names.
-      const uuids = (value, depth = 0, out = new Set()) => {
-        if (value == null || depth > 4) return out;
-        if (typeof value === 'string') {
-          if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) out.add(value.toLowerCase());
-        } else if (typeof value === 'object') {
-          for (const v of Object.values(value).slice(0, 64)) uuids(v, depth + 1, out);
-        }
-        return out;
-      };
       const original = window.fetch;
       window.fetch = async function(...args) {
         const response = await original.apply(this, args);
@@ -299,8 +279,7 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
             if (response.ok) {
               const p = await response.clone().json();
               const payload = JSON.stringify({status: p.status, monthly_credit_usd: p.monthly_credit_usd,
-                next_grant_at: p.next_grant_at, grant_due: p.grant_due, grants_held_reason: p.grants_held_reason,
-                org_uuids: [...uuids(p)]});
+                next_grant_at: p.next_grant_at, grant_due: p.grant_due, grants_held_reason: p.grants_held_reason});
               window.webkit.messageHandlers.monthlyCredit.postMessage({generation, query: u.pathname + u.search, payload});
             } else {
               window.webkit.messageHandlers.monthlyCredit.postMessage({generation, query: u.pathname + u.search, payload: '{"_failed":true}', retryAfter: response.headers.get('Retry-After') || ''});
@@ -334,34 +313,40 @@ struct ClaudeMonthlyCreditSessionState {
     /// a sign-out.
     private(set) var signedOut: Bool?
 
-    /// Counts every definitive sign-in answer recorded. An account check
-    /// started before a newer answer arrived is older evidence and is dropped.
-    private(set) var signInEvidence = 0
+    /// When the answer behind `signedOut` arrived. Answers are ordered by
+    /// arrival, not by when their callbacks ran: a read can finish after a
+    /// billing observation that landed while it was in flight, and either of
+    /// its account answers may be the older one.
+    private(set) var signInEvidenceAt: Date?
 
     /// `accountQuery`'s answer when the page never published a billing query
-    /// (after a relaunch with an ended session it never does). `startedAt`
-    /// is `signInEvidence` when the check began.
-    mutating func recordAccountCheck(_ text: String?, startedAt: Int? = nil) {
-        if let startedAt, startedAt != signInEvidence { return }
+    /// (after a relaunch with an ended session it never does). `now` is when
+    /// the check began, the time of an answer that carries none.
+    mutating func recordAccountCheck(_ text: String?, now: Date) {
         let read = text?.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) }
-        recordSignIn(reads: [read])
+        recordSignIn(reads: [read], started: now)
     }
 
-    /// `reads` in the order they were made; the newest definitive one decides.
-    private mutating func recordSignIn(reads: [Any?]) {
+    /// `reads` in the order they were made; the newest definitive one decides,
+    /// timed by its own `at` (ms since 1970) or else by `started`.
+    private mutating func recordSignIn(reads: [Any?], started: Date) {
         for read in reads.reversed() {
+            let at = ((read as? [String: Any])?["at"] as? Double)
+                .map { Date(timeIntervalSince1970: $0 / 1000) } ?? started
             if (read as? [String: Any])?["signedOut"] as? Bool == true {
-                recordSignIn(true); return
+                recordSignIn(true, at: at); return
             }
             if Self.account(read) != nil {
-                recordSignIn(false); return
+                recordSignIn(false, at: at); return
             }
         }
     }
 
-    private mutating func recordSignIn(_ out: Bool) {
+    /// An answer older than the one already recorded changes nothing.
+    private mutating func recordSignIn(_ out: Bool, at: Date) {
+        if let signInEvidenceAt, at < signInEvidenceAt { return }
         signedOut = out
-        signInEvidence += 1
+        signInEvidenceAt = at
     }
 
     /// The identity of the credit on screen: its verified account paired with
@@ -404,21 +389,15 @@ struct ClaudeMonthlyCreditSessionState {
         if apply(text: text, now: now) {
             verifiedAccount = nil
             verificationPending = true
-            // The billing component only fetches for a signed-in account, but
-            // only a body that is recognisably its billing answer says so: an
-            // empty or unrelated 200 is no sign-in.
-            if Self.isBillingAnswer(text) { recordSignIn(false) }
+            // Only a decoded linked entitlement is evidence of a sign-in: an
+            // empty body or an unrecognised status ("error") is not. Any other
+            // signed-in state reaches the bracketed read's account answers.
+            if credit != nil { recordSignIn(false, at: now) }
         }
     }
 
-    static func isBillingAnswer(_ text: String) -> Bool {
-        let body = text.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        return body?["status"] is String
-    }
-
     /// FrugalBar's own read: `{before, after, billing}` from `refreshQuery`.
-    mutating func completeRead(text: String?, query: String, generation: UUID, now: Date,
-                               signInEvidenceAtStart: Int? = nil) {
+    mutating func completeRead(text: String?, query: String, generation: UUID, now: Date) {
         guard self.generation == generation, self.query == query else { return }
         let envelope = text?.data(using: .utf8)
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -443,11 +422,10 @@ struct ClaudeMonthlyCreditSessionState {
             // later read happened to succeed.
             verifiedAccount = nil
         }
-        // A billing observation that landed while this read ran is newer
-        // evidence than either of its account reads.
-        if signInEvidenceAtStart.map({ $0 == signInEvidence }) ?? true {
-            recordSignIn(reads: [envelope?["before"], envelope?["after"]])
-        }
+        // Each account answer is timed by its own arrival, so a billing
+        // observation that landed during this read outranks only the answers
+        // that came before it.
+        recordSignIn(reads: [envelope?["before"], envelope?["after"]], started: now)
         verificationPending = false
     }
 

@@ -10,10 +10,14 @@ const refresh = source.match(/private static let refreshQuery = #"""([\s\S]*?)""
 const payload = {
   status: 'linked', monthly_credit_usd: '12.34', next_grant_at: '2027-02-15T14:49:22Z',
   granted_total_usd: '999', private_account_field: 'excluded',
-  linked_organization: { uuid: 'BBBBBBBB-1111-4111-8111-111111111111', name: 'Private Org', note: 'not-a-uuid' },
 };
-// Only UUID-shaped strings from the link cross, lower-cased; no names.
-const linkedIDs = ['bbbbbbbb-1111-4111-8111-111111111111'];
+// A definitive account answer carries when it arrived; compare the rest.
+const timed = value => {
+  if (!value || typeof value !== 'object' || !('at' in value)) return value;
+  assert.equal(typeof value.at, 'number');
+  const { at, ...rest } = value;
+  return rest;
+};
 const messages = [];
 const window = {
   fetch: async response => response,
@@ -30,8 +34,6 @@ assert.equal(messages[0].generation, 'test-generation');
 assert.equal(JSON.parse(messages[0].payload).monthly_credit_usd, '12.34');
 assert.equal('private_account_field' in JSON.parse(messages[0].payload), false);
 assert.equal('granted_total_usd' in JSON.parse(messages[0].payload), false);
-assert.deepEqual(JSON.parse(messages[0].payload).org_uuids, linkedIDs);
-assert.equal(messages[0].payload.includes('Private Org'), false);
 for (const url of [
   endpoint.replace('claude.ai', 'other.test'),
   endpoint.replace('/link-state', '/other'),
@@ -67,15 +69,14 @@ const stub = (billing = () => ({ ok: true, json: async () => payload }),
 };
 const result = JSON.parse(await run(stub(), '/fixture', AbortController, setTimer, clearTimer));
 assert.deepEqual(calls, ['/api/account', '/fixture', '/api/account']);
-assert.deepEqual(result.before, { uuid: accountUUID });
-assert.deepEqual(result.after, { uuid: accountUUID });
+assert.deepEqual(timed(result.before), { uuid: accountUUID });
+assert.deepEqual(timed(result.after), { uuid: accountUUID });
+assert.equal(typeof result.before.at, 'number');
 // The account crosses as its UUID only: no email or name.
 assert.equal(JSON.stringify(result).includes('private@example.test'), false);
 assert.equal(result.billing.monthly_credit_usd, '12.34');
 assert.equal('private_account_field' in result.billing, false);
 assert.equal('granted_total_usd' in result.billing, false);
-assert.deepEqual(result.billing.org_uuids, linkedIDs);
-assert.equal(JSON.stringify(result).includes('Private Org'), false);
 assert.ok(options.every(o => o.credentials === 'same-origin' && o.signal.aborted === false));
 assert.equal(options[1].frugalbarOwnRead, true);
 timer();
@@ -90,7 +91,7 @@ assert.deepEqual(failure.billing, { _retryAfter: '600' });
 calls.length = 0;
 const signedOut = JSON.parse(await run(stub(undefined, n => n === 1
   ? { ok: false, status: 401 } : { ok: false, status: 500 }), '/fixture', AbortController, setTimer, clearTimer));
-assert.deepEqual(signedOut.before, { signedOut: true });
+assert.deepEqual(timed(signedOut.before), { signedOut: true });
 assert.equal(signedOut.after, null);
 // A 403 is a sign-out only when claude.ai's own error says the session is not
 // authenticated. A firewall page, a malformed body labelled JSON, or an
@@ -110,7 +111,7 @@ for (const [answer, expected] of [
 ]) {
   calls.length = 0;
   const bracket = JSON.parse(await run(stub(undefined, () => answer), '/fixture', AbortController, setTimer, clearTimer));
-  assert.deepEqual(bracket.before, expected);
+  assert.deepEqual(timed(bracket.before), expected);
 }
 
 // The account check run when the page never published a billing query.
@@ -124,7 +125,7 @@ const checkWith = async answer => {
   assert.deepEqual(seen.map(([url]) => url), ['/api/account']);
   assert.equal(seen[0][1].credentials, 'same-origin');
   assert.equal(cleared, true);
-  return JSON.parse(text);
+  return timed(JSON.parse(text));
 };
 assert.deepEqual(await checkWith(() => ({ ok: false, status: 401, headers: { get: () => '' } })), { signedOut: true });
 assert.deepEqual(await checkWith(() => forbidden(sessionInvalid)), { signedOut: true });

@@ -15,24 +15,14 @@ public struct ClaudeMonthlyCredit: Sendable, Equatable {
     /// it accepted them, and is kept by a failed refresh. Orders two rows'
     /// credits by when they were observed, not when their providers started.
     public var observation = 0
-    /// Every UUID the link-state payload named (lower-cased), projected by
-    /// the page scripts without names. The payload's field for the linked
-    /// Console organisation is unpublished, so the Wallet asks only whether
-    /// the connected Console organisation is among them: claude.ai's own
-    /// statement of the link, never a guess from amounts or dates.
-    public var linkedOrganizationIDs: Set<String> = []
 
     public static func decode(_ data: Data, now: Date) throws -> Self? {
         let payload = try JSONDecoder().decode(Payload.self, from: data)
         guard payload.status == "linked", payload.grantsHeldReason != "program_ended",
               let amount = payload.monthlyCreditUSD, amount >= 0 else { return nil }
-        var credit = Self(amountUSD: amount,
+        return Self(amountUSD: amount,
             nextGrantAt: (payload.grantDue == true ? nil : payload.nextGrantAt).flatMap(Self.parseDate),
             measuredAt: now)
-        credit.linkedOrganizationIDs = Set((payload.organizationIDs ?? []).compactMap {
-            UUID(uuidString: $0)?.uuidString.lowercased()
-        })
-        return credit
     }
 
     private static func parseDate(_ text: String) -> Date? {
@@ -51,7 +41,6 @@ public struct ClaudeMonthlyCredit: Sendable, Equatable {
         let nextGrantAt: String?
         let grantDue: Bool?
         let grantsHeldReason: String?
-        let organizationIDs: [String]?
 
         enum CodingKeys: String, CodingKey {
             case status
@@ -59,7 +48,6 @@ public struct ClaudeMonthlyCredit: Sendable, Equatable {
             case nextGrantAt = "next_grant_at"
             case grantDue = "grant_due"
             case grantsHeldReason = "grants_held_reason"
-            case organizationIDs = "org_uuids"
         }
 
         init(from decoder: Decoder) throws {
@@ -71,9 +59,6 @@ public struct ClaudeMonthlyCredit: Sendable, Equatable {
             nextGrantAt = try c.decodeIfPresent(String.self, forKey: .nextGrantAt)
             grantDue = try c.decodeIfPresent(Bool.self, forKey: .grantDue)
             grantsHeldReason = try c.decodeIfPresent(String.self, forKey: .grantsHeldReason)
-            // Our own projection, never vendor data: a wrong shape only
-            // means no link is known, not a failed entitlement read.
-            organizationIDs = try? c.decodeIfPresent([String].self, forKey: .organizationIDs)
             monthlyCreditUSD = try Self.amount(c, .monthlyCreditUSD)
         }
 

@@ -71,9 +71,6 @@ struct WalletPresentation: Equatable, Sendable {
          consoleFailure: ClaudeConsoleFailure? = nil, claudeWebSignedOut: Bool = false) {
         var rows: [Row] = []
         var geminiCreditAccounts: Set<String> = []
-        // The Console's subscription grant, once it fills the API Credit line,
-        // is not drawn a second time as its own line.
-        var consoleGrantDrawn = false
         for snapshot in snapshots where snapshot.category != .developerLimits {
             // Every line this snapshot adds opens this snapshot's inspector.
             let firstRow = rows.count
@@ -190,14 +187,7 @@ struct WalletPresentation: Equatable, Sendable {
             }
             // A confirmed sign-out outranks the credit this session cached
             // before it ended: the signed-out line below replaces it.
-            let monthlyCredit = claudeWebSignedOut ? nil : p.monthlyCredit
-            if let credit = monthlyCredit, let console,
-               let grant = Self.consoleGrant(for: snapshot.monthlyAPICredit, in: console, now: now) {
-                consoleGrantDrawn = true
-                rows.append(Self.measuredMonthlyCreditRow(
-                    credit, grant: grant, console: console, consoleFailure: consoleFailure,
-                    id: snapshot.id + "#console", provider: titled(provider), account: account, now: now))
-            } else if let credit = monthlyCredit {
+            if !claudeWebSignedOut, let credit = p.monthlyCredit {
                 rows.append(Row(
                     id: snapshot.id + "#console", vendor: snapshot.vendorId,
                     title: credit.title,
@@ -276,7 +266,7 @@ struct WalletPresentation: Equatable, Sendable {
                             spoken: "Claude API credit: signed out of claude.ai. \(remedy)"))
         }
         if let console {
-            rows += Self.consoleRows(console, failure: consoleFailure, now: now, includeGrant: !consoleGrantDrawn)
+            rows += Self.consoleRows(console, failure: consoleFailure, now: now)
         } else if let consoleOrganization, let consoleFailure {
             let title = Self.consoleBalanceTitle(consoleOrganization)
             let message = "\(consoleFailure.headline). \(consoleFailure.remedy)"
@@ -358,57 +348,7 @@ struct WalletPresentation: Equatable, Sendable {
         organization.name.map { "Claude Console total balance · \($0)" } ?? "Claude Console total balance"
     }
 
-    /// The Console's current subscription grant when it is the grant the
-    /// claude.ai billing page describes. The link is claude.ai's own: its
-    /// link-state payload must name the connected Console organisation's UUID
-    /// (`ClaudeMonthlyCredit.linkedOrganizationIDs`). Amounts and dates are not
-    /// identity: another organisation's grant can match both. The grant must
-    /// also be the Console's `subscription_api_credit` tranche in USD for the
-    /// same amount, so the line's "$X left" is a figure of the grant it names.
-    /// Anything less leaves the line's calendar meter unfilled and the Console
-    /// keeps its own grant line.
-    static func consoleGrant(for monthly: ClaudeMonthlyCredit?, in console: ClaudeConsoleCredit,
-                             now: Date) -> ClaudeConsoleCredit.Grant? {
-        guard let monthly,
-              monthly.linkedOrganizationIDs.contains(console.organization.id.uuidString.lowercased()),
-              console.currency == "USD",
-              let grant = console.subscriptionGrant(at: now), grant.original == monthly.amountUSD else { return nil }
-        return grant
-    }
-
-    /// The API Credit line with its fill measured by the Console: the used
-    /// share of the grant, and the billing month's elapsed share as the
-    /// even-use tick (owner, 7 Dec 2026).
-    private static func measuredMonthlyCreditRow(
-        _ credit: MonthlyCreditBarPresentation, grant: ClaudeConsoleCredit.Grant, console: ClaudeConsoleCredit,
-        consoleFailure: ClaudeConsoleFailure?, id: String, provider: String, account: String?, now: Date
-    ) -> Row {
-        let used = NSDecimalNumber(decimal: (grant.original - grant.remaining) / grant.original).doubleValue
-        let pace = credit.periodLength.flatMap {
-            DualBarMetrics.proRataPace(resetsAt: credit.periodEnd, windowLength: $0, now: now)
-        }
-        let meter = DualBarMetrics(primaryFraction: used, expectedPaceFraction: pace, label: "MO",
-                                   resetsAt: credit.periodEnd ?? grant.expiresAt, windowLength: credit.periodLength)
-        let remaining = console.money(grant.remaining)
-        // Either half carried over makes the line a last reading.
-        let stale = credit.isStale || consoleFailure != nil
-        // Its own label: the billing page's says "remaining API credit
-        // unavailable", which this line now has.
-        var spoken = "\(provider), API credit, \(GlancePresentation.usedPercentSpoken(used)) used, "
-            + "\(remaining) left of the \(credit.amountText) monthly grant, measured by Claude Console"
-        if let elapsed = credit.percentText { spoken += ", \(elapsed) of the billing month elapsed" }
-        if let countdown = credit.countdown { spoken += ", next credit in \(countdown)" }
-        if stale { spoken += ", last reading" }
-        return Row(id: id, vendor: .claude, title: credit.title,
-                   tag: stale ? "last reading" : nil,
-                   figure: "\(remaining) left", figureRole: "left",
-                   tone: used >= QuotaSnapshot.exhaustionThreshold ? .exhausted : .normal,
-                   meter: .credit(meter),
-                   spoken: spoken, compactTitleAccount: account)
-    }
-
-    private static func consoleRows(_ credit: ClaudeConsoleCredit, failure: ClaudeConsoleFailure?, now: Date,
-                                    includeGrant: Bool = true) -> [Row] {
+    private static func consoleRows(_ credit: ClaudeConsoleCredit, failure: ClaudeConsoleFailure?, now: Date) -> [Row] {
         let name = credit.organization.name.map { " · \($0)" } ?? ""
         let tag: String? = failure == nil ? nil : "last reading"
         let stale = failure.map { ". Last reading \(credit.measuredAt.formatted()). \($0.headline). \($0.remedy)" } ?? ""
@@ -417,7 +357,7 @@ struct WalletPresentation: Equatable, Sendable {
                         tag: tag, figure: balance,
                         tone: credit.balance < 0 ? .negative : (credit.balance == 0 ? .exhausted : .normal),
                         spoken: "Claude Console total API credit balance\(name), \(balance)\(stale)")]
-        if includeGrant, let grant = credit.subscriptionGrant(at: now) {
+        if let grant = credit.subscriptionGrant(at: now) {
             let remaining = credit.money(grant.remaining)
             let used = NSDecimalNumber(decimal: (grant.original - grant.remaining) / grant.original).doubleValue
             let length = grant.grantedAt.flatMap { start -> TimeInterval? in

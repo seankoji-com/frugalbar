@@ -1037,23 +1037,15 @@ invented 0% or a made-up spend, and never pin a passed date to 100%. Do not drop
 promo credit is published, and do not fold it into the promo row: they describe
 different pools.
 
-**The Console fills that line when it measured the same grant.** The owner
-(7 Dec 2026) wants the calendar kept as the line's even-use tick and the fill
-to be spend: $200 left reads 0% used, $0 left 100% and exhausted. The fill
-comes only from the connected Console's current `subscription_api_credit`
-tranche (`WalletPresentation.consoleGrant`), and only when claude.ai's own
-link-state payload names the connected Console organisation's UUID. The field
-that carries the linked organisation is unpublished, so the page scripts project
-every UUID-shaped string in the payload (`org_uuids`, no names) into
-`ClaudeMonthlyCredit.linkedOrganizationIDs`, and the Wallet asks only whether
-the Console organisation is among them. Amounts and dates are not identity: a
-review showed another organisation's same-size grant on the same dates filling
-the line. The tranche must still be USD and for the same amount, so "$X left"
-is a figure of that grant. Without the link the calendar meter stays unfilled and
-the Console keeps its own grant line. Whether the live payload names the Console
-organisation is not yet observed; if it does not, the line simply stays
-unfilled. The merged line replaces the Console's own grant line, so one grant is
-not drawn twice. A carried-over half on either side tags it LAST READING.
+**Do not fill that line from the Console without claude.ai's own link.** The
+owner (7 Dec 2026) wants the calendar kept as the even-use tick and the fill to
+be spend, measured by the connected Console's `subscription_api_credit`
+tranche. Three review rounds showed that a matching amount, matching dates, or
+any UUID found in the link-state payload could all pick up another
+organisation's grant. The payload field that names the linked Console
+organisation has not been observed. Until a live payload shows it, the line
+keeps its calendar meter and the Console's own grant line carries the measured
+figure (seankoji-com/frugalbar#270).
 
 **A signed-out claude.ai session is a line, not a gap.** After a relaunch with
 an ended session the billing page lands on sign-in and never publishes its
@@ -1062,14 +1054,15 @@ asks `/api/account` (`accountQuery`) and records `signedOut` only on claude.ai's
 own answer: a 401, or a 403 whose JSON error is an `authentication_error` or
 names `account_session_invalid`. A firewall page, a malformed body, another
 denial or a timeout changes nothing; `refreshQuery`'s account reads use the same
-rule. The newest definitive answer decides (a bracket that starts signed out and
-ends signed in is signed in), and an account check or bracketed read that
-finishes after newer evidence (`signInEvidence`) leaves the verdict alone. Only
-a recognisable billing answer (a `status` string) counts as sign-in evidence; an
-empty or unrelated 200 does not. The Wallet then draws "API Credit ·
-Signed out" with the sign-in remedy, in place of any credit the session cached
-before the sign-out; the Console's own lines stay. FrugalBar cannot renew the
-session: WebKit holds the cookie, and this app never reads it.
+rule. Answers are ordered by when they arrived (`at`, stamped in the page as each
+`/api/account` response lands; `signInEvidenceAt`), not by when their callbacks
+ran: a billing observation that landed mid-read outranks only the answers before
+it, and a later 401 in the same read still counts. Only a decoded linked
+entitlement counts as sign-in evidence from the page's own billing fetch; an
+empty body or an unrecognised status does not. The Wallet then draws "API
+Credit · Signed out" with the sign-in remedy, in place of any credit the session
+cached before the sign-out; the Console's own lines stay. FrugalBar cannot renew
+the session: WebKit holds the cookie, and this app never reads it.
 
 **One money rule, and it is `MoneyText.format`.** `.formatted(.currency(code:))`
 and `NumberFormatter` both consult the *process* locale, so the same USD figure

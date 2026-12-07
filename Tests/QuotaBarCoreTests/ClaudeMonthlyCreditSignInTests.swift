@@ -4,14 +4,24 @@ import Testing
 
 /// The claude.ai session can end on Anthropic's side while FrugalBar keeps
 /// running; the Wallet line used to vanish with no word of why. These pin
-/// down when the session state says "signed out", and that only an answer
-/// from claude.ai can say so.
+/// down when the session state says "signed out", that only an answer from
+/// claude.ai can say so, and that answers are ordered by when they arrived.
 @Suite
 struct ClaudeMonthlyCreditSignInTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private let query = "/api/quirky-lollipop/link-state?organization_uuid=22222222-2222-4222-8222-222222222222&include_candidates=false"
     private let linked = #"{"status":"linked","monthly_credit_usd":"200","next_grant_at":"2027-02-15T14:49:22Z"}"#
     private let account = "11111111-1111-4111-8111-111111111111"
+
+    /// An account answer as the page scripts return it, arriving `seconds`
+    /// after `now`.
+    private func out(_ seconds: Double) -> String {
+        #"{"signedOut":true,"at":\#((now.timeIntervalSince1970 + seconds) * 1000)}"#
+    }
+    private func named(_ seconds: Double) -> String {
+        #"{"uuid":"\#(account)","at":\#((now.timeIntervalSince1970 + seconds) * 1000)}"#
+    }
+    private func at(_ seconds: Double) -> Date { now.addingTimeInterval(seconds) }
 
     @Test("Before any account read the sign-in is unknown, not signed out")
     func unknownUntilRead() {
@@ -21,114 +31,106 @@ struct ClaudeMonthlyCreditSignInTests {
     @Test("claude.ai saying no one is signed in is recorded, and a named account clears it")
     func accountCheck() {
         var state = ClaudeMonthlyCreditSessionState()
-        state.recordAccountCheck(#"{"signedOut":true}"#)
+        state.recordAccountCheck(out(1), now: at(0))
         #expect(state.signedOut == true)
-        state.recordAccountCheck(#"{"uuid":"\#(account)"}"#)
+        state.recordAccountCheck(named(2), now: at(2))
         #expect(state.signedOut == false)
     }
 
     @Test("An account check that got no answer is no verdict")
     func unansweredCheck() {
         var state = ClaudeMonthlyCreditSessionState()
-        state.recordAccountCheck(#"{"signedOut":true}"#)
+        state.recordAccountCheck(out(1), now: at(0))
         for text in [nil, "{}", "null", "not json", #"{"uuid":"not-a-uuid"}"#] {
-            state.recordAccountCheck(text)
+            state.recordAccountCheck(text, now: at(5))
             #expect(state.signedOut == true)
         }
         var fresh = ClaudeMonthlyCreditSessionState()
-        fresh.recordAccountCheck(nil)
+        fresh.recordAccountCheck(nil, now: at(0))
         #expect(fresh.signedOut == nil)
     }
 
-    @Test("The page publishing its billing query means someone is signed in")
-    func observedQuerySignsIn() {
+    @Test("Only a decoded linked entitlement is evidence of a sign-in")
+    func observedEntitlementSignsIn() {
         var state = ClaudeMonthlyCreditSessionState()
-        state.recordAccountCheck(#"{"signedOut":true}"#)
-        state.observe(text: #"{"_failed":true}"#, query: query, retryAfter: nil, now: now)
-        #expect(state.signedOut == true)
-        state.observe(text: linked, query: query, retryAfter: nil, now: now)
+        state.recordAccountCheck(out(1), now: at(0))
+        for body in [#"{"_failed":true}"#, "{}", #"{"status":"error"}"#] {
+            state.observe(text: body, query: query, retryAfter: nil, now: at(5))
+            #expect(state.signedOut == true)
+        }
+        state.observe(text: linked, query: query, retryAfter: nil, now: at(6))
         #expect(state.signedOut == false)
     }
 
     @Test("A bracketed read that finds the session ended marks it signed out")
     func bracketedRead() {
         var state = ClaudeMonthlyCreditSessionState()
-        state.observe(text: linked, query: query, retryAfter: nil, now: now)
-        state.completeRead(text: #"{"before":{"signedOut":true},"after":null,"billing":{"_retryAfter":""}}"#,
-                           query: query, generation: state.generation, now: now)
+        state.observe(text: linked, query: query, retryAfter: nil, now: at(0))
+        state.completeRead(text: #"{"before":\#(out(1)),"after":null,"billing":{"_retryAfter":""}}"#,
+                           query: query, generation: state.generation, now: at(1))
         #expect(state.signedOut == true)
         // A read where neither account read answered keeps the verdict.
         state.completeRead(text: #"{"before":null,"after":null,"billing":{"_failed":true}}"#,
-                           query: query, generation: state.generation, now: now)
+                           query: query, generation: state.generation, now: at(2))
         #expect(state.signedOut == true)
-        state.completeRead(text: #"{"before":{"uuid":"\#(account)"},"after":{"uuid":"\#(account)"},"billing":\#(linked)}"#,
-                           query: query, generation: state.generation, now: now)
+        state.completeRead(text: #"{"before":\#(named(3)),"after":\#(named(4)),"billing":\#(linked)}"#,
+                           query: query, generation: state.generation, now: at(3))
         #expect(state.signedOut == false)
     }
 
     @Test("The newest account answer in a bracketed read decides, not the oldest")
     func newestAnswerWins() {
         var state = ClaudeMonthlyCreditSessionState()
-        state.observe(text: linked, query: query, retryAfter: nil, now: now)
-        // Signed out when the read began, signed in again by its end.
-        state.completeRead(text: #"{"before":{"signedOut":true},"after":{"uuid":"\#(account)"},"billing":{"_failed":true}}"#,
-                           query: query, generation: state.generation, now: now)
+        state.observe(text: linked, query: query, retryAfter: nil, now: at(0))
+        state.completeRead(text: #"{"before":\#(out(1)),"after":\#(named(2)),"billing":{"_failed":true}}"#,
+                           query: query, generation: state.generation, now: at(1))
         #expect(state.signedOut == false)
-        state.completeRead(text: #"{"before":{"uuid":"\#(account)"},"after":{"signedOut":true},"billing":{"_failed":true}}"#,
-                           query: query, generation: state.generation, now: now)
+        state.completeRead(text: #"{"before":\#(named(3)),"after":\#(out(4)),"billing":{"_failed":true}}"#,
+                           query: query, generation: state.generation, now: at(3))
         #expect(state.signedOut == true)
-        // An unanswered later read leaves the earlier answer to decide.
-        state.completeRead(text: #"{"before":{"uuid":"\#(account)"},"after":null,"billing":{"_failed":true}}"#,
-                           query: query, generation: state.generation, now: now)
+    }
+
+    @Test("A billing observation that arrived after a read's answers outranks them")
+    func observationAfterAnswers() {
+        var state = ClaudeMonthlyCreditSessionState()
+        state.observe(text: linked, query: query, retryAfter: nil, now: at(0))
+        // The read's answers came at 1 and 2; the page's billing fetch landed
+        // at 3, before the read's callback ran.
+        state.observe(text: linked, query: query, retryAfter: nil, now: at(3))
+        state.completeRead(text: #"{"before":\#(out(1)),"after":\#(out(2)),"billing":{"_failed":true}}"#,
+                           query: query, generation: state.generation, now: at(1))
         #expect(state.signedOut == false)
     }
 
-    @Test("An account check that finishes after newer sign-in evidence is discarded")
+    @Test("A sign-out that arrived after a billing observation still counts")
+    func answerAfterObservation() {
+        var state = ClaudeMonthlyCreditSessionState()
+        state.observe(text: linked, query: query, retryAfter: nil, now: at(0))
+        // Billing landed at 2, between the read's first answer (1) and its
+        // final 401 (3).
+        state.observe(text: linked, query: query, retryAfter: nil, now: at(2))
+        state.completeRead(text: #"{"before":\#(named(1)),"after":\#(out(3)),"billing":{"_failed":true}}"#,
+                           query: query, generation: state.generation, now: at(1))
+        #expect(state.signedOut == true)
+    }
+
+    @Test("A standalone check whose answer predates a billing observation is dropped")
     func staleCheckDiscarded() {
         var state = ClaudeMonthlyCreditSessionState()
-        let started = state.signInEvidence
-        // While the check was in flight, the page published its billing query.
-        state.observe(text: linked, query: query, retryAfter: nil, now: now)
-        state.recordAccountCheck(#"{"signedOut":true}"#, startedAt: started)
+        state.observe(text: linked, query: query, retryAfter: nil, now: at(3))
+        state.recordAccountCheck(out(1), now: at(0))
         #expect(state.signedOut == false)
-        let current = state.signInEvidence
-        state.recordAccountCheck(#"{"signedOut":true}"#, startedAt: current)
-        #expect(state.signedOut == true)
-    }
-
-    @Test("A bracketed read that finishes after newer sign-in evidence keeps that evidence")
-    func staleBracketDiscarded() {
-        var state = ClaudeMonthlyCreditSessionState()
-        state.observe(text: linked, query: query, retryAfter: nil, now: now)
-        let started = state.signInEvidence
-        // The page's own billing fetch lands while the bracketed read runs.
-        state.observe(text: linked, query: query, retryAfter: nil, now: now)
-        state.completeRead(text: #"{"before":{"signedOut":true},"after":{"signedOut":true},"billing":{"_failed":true}}"#,
-                           query: query, generation: state.generation, now: now, signInEvidenceAtStart: started)
+        // An answer with no time of its own is timed by when its check began.
+        state.recordAccountCheck(#"{"signedOut":true}"#, now: at(2))
         #expect(state.signedOut == false)
-    }
-
-    @Test("A billing body with no recognised fields is not evidence of a sign-in")
-    func unrecognisedBodyKeepsVerdict() {
-        var state = ClaudeMonthlyCreditSessionState()
-        state.recordAccountCheck(#"{"signedOut":true}"#)
-        state.observe(text: "{}", query: query, retryAfter: nil, now: now)
+        state.recordAccountCheck(out(4), now: at(4))
         #expect(state.signedOut == true)
-    }
-
-    @Test("The link-state UUIDs the page published ride the credit, lower-cased and validated")
-    func linkedOrganizations() throws {
-        let text = #"{"status":"linked","monthly_credit_usd":"200","org_uuids":["AAAAAAAA-0000-4000-8000-000000000001","not-a-uuid"]}"#
-        let credit = try #require(try ClaudeMonthlyCredit.decode(Data(text.utf8), now: now))
-        #expect(credit.linkedOrganizationIDs == ["aaaaaaaa-0000-4000-8000-000000000001"])
-        let bare = try #require(try ClaudeMonthlyCredit.decode(Data(linked.utf8), now: now))
-        #expect(bare.linkedOrganizationIDs.isEmpty)
     }
 
     @Test("Disconnecting forgets the verdict")
     func resetForgets() {
         var state = ClaudeMonthlyCreditSessionState()
-        state.recordAccountCheck(#"{"signedOut":true}"#)
+        state.recordAccountCheck(out(1), now: at(0))
         state.reset()
         #expect(state.signedOut == nil)
     }
