@@ -268,7 +268,11 @@ struct WalletPresentation: Equatable, Sendable {
 
     private static func googleRow(account: GoogleDeveloperGrant.Account, grant: GoogleDeveloperGrant?,
                                   failure: GoogleDeveloperGrant.Failure?, isReading: Bool, now: Date) -> Row {
-        let title = "Google Developer Program"
+        // The drawn title is short so it stays on one line beside its meter (owner,
+        // 7 Dec 2026); the Gemini icon says Google, and the spoken label keeps the
+        // programme's full name.
+        let title = "Dev Program"
+        let fullName = "Google Developer Program"
         let identity = "\(account.email), billing account \(account.billingID)"
         let id = "google-developer-grant"
         if let grant, grant.account == account, grant.expiresAt > now,
@@ -293,7 +297,7 @@ struct WalletPresentation: Equatable, Sendable {
                        figure: figure, figureRole: "left of grant",
                        tone: used >= QuotaSnapshot.exhaustionThreshold ? .exhausted : .normal,
                        meter: .credit(bar),
-                       spoken: "\(title), \(identity), \(remaining) left of \(total) (\(grant.currency)), \(expiry)\(stale)")
+                       spoken: "\(fullName), \(identity), \(remaining) left of \(total) (\(grant.currency)), \(expiry)\(stale)")
         }
         let expired = grant.map { $0.account == account && $0.expiresAt <= now } ?? false
         let unavailable = expired && (failure == nil || failure?.keepsLastReading == true) ? .expired : failure
@@ -314,7 +318,7 @@ struct WalletPresentation: Equatable, Sendable {
         default: nil
         }
         return Row(id: id, vendor: .gemini, title: title, statusNote: note, figure: label, tone: .unknown,
-                   spoken: "\(title), \(identity), \(status)")
+                   spoken: "\(fullName), \(identity), \(status)")
     }
 
     private static func wholeMoneyText(_ amount: Substring) -> Substring {
