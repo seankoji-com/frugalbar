@@ -36,7 +36,7 @@ struct WalletPresentation: Equatable, Sendable {
     struct Row: Equatable, Sendable, Identifiable {
         let id: String
         let vendor: VendorIdentifier
-        /// "ChatGPT API", "Claude Console · Primary", "OpenRouter".
+        /// "API Credit", "Claude Console · Primary", "OpenRouter".
         var title: String
         /// "configured" for a figure the user typed; "last reading" when the
         /// vendor's newest poll failed. Drawn as a small tag, not a subtitle.
@@ -146,12 +146,17 @@ struct WalletPresentation: Equatable, Sendable {
                     spoken: e.spoken(stale: staleTag != nil)))
             }
             if let promo = p.monthlyPromo {
+                let isOpenAI = snapshot.vendorId == .openai
                 let remaining = snapshot.openAIMonthlyCredit.map {
                     "\(MoneyText.format($0.remainingUSD, code: "USD")) left"
                 }
                 rows.append(Row(
                     id: snapshot.id + "#promo", vendor: snapshot.vendorId,
-                    title: titled("\(provider) \(promo.title.lowercased().hasPrefix("api") ? "API" : promo.title.lowercased())"),
+                    // ChatGPT's grant is "API Credit", as Claude's and Gemini's
+                    // lines are: the provider icon says whose it is (owner,
+                    // 7 Dec 2026). Claude's promo keeps its own name.
+                    title: isOpenAI ? "API Credit"
+                        : titled("\(provider) \(promo.title.lowercased().hasPrefix("api") ? "API" : promo.title.lowercased())"),
                     // The promo's own freshness: OpenAI's grant has its own
                     // billing read, so a quota outage does not stale it and a
                     // failed billing read does even when quota is fresh.
@@ -161,7 +166,10 @@ struct WalletPresentation: Equatable, Sendable {
                     tone: promo.isExhausted ? .exhausted : .normal,
                     // The promo's own bar metrics: its period, so its tick.
                     meter: promo.fraction == nil ? nil : .credit(promo.barMetrics),
-                    spoken: promo.spoken))
+                    // The drawn title no longer names ChatGPT, so the spoken
+                    // label does.
+                    spoken: isOpenAI ? "\(titled(provider)) \(promo.spoken)" : promo.spoken,
+                    compactTitleAccount: isOpenAI ? account : nil))
             } else if let status = snapshot.openAIMonthlyCreditStatus {
                 // Every listed grant used up is a measured zero (owner, 7 Dec 2026), so
                 // it is drawn as one: "$0.00 left" in the error red, without a bar or a
@@ -170,11 +178,12 @@ struct WalletPresentation: Equatable, Sendable {
                 let spent = status == .grantsSpent
                 rows.append(Row(
                     id: snapshot.id + "#promo", vendor: snapshot.vendorId,
-                    title: titled("ChatGPT API"),
+                    title: "API Credit",
                     figure: spent ? "\(MoneyText.format(0, code: "USD")) left" : status.label,
                     figureRole: spent ? "left" : nil,
                     tone: spent ? .exhausted : .unknown,
-                    spoken: "ChatGPT API, \(status.label). \(status.detail)"))
+                    spoken: "\(titled(provider)) API credit, \(status.label). \(status.detail)",
+                    compactTitleAccount: account))
             }
             if let credit = p.monthlyCredit {
                 rows.append(Row(

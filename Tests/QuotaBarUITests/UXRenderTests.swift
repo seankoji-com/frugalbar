@@ -934,7 +934,8 @@ struct UXRenderTests {
             .frame(width: PopoverRootView.popoverWidth)
             .background(Theme.surface), name: "wallet-claude-grant", directory: directory)
         let grantText = try renderedText("wallet-claude-grant", directory: directory)
-        #expect(grantText.filter { $0 == "API Credit" }.count == 2, "\(grantText)")
+        // Claude's, Gemini's and ChatGPT's monthly API credits (owner, 7 Dec 2026).
+        #expect(grantText.filter { $0 == "API Credit" }.count == 3, "\(grantText)")
         #expect(grantText.contains { $0.contains("Fable reset") }, "\(grantText)")
         #expect(grantText.contains { $0.contains("Bonus Credit") }, "\(grantText)")
         #expect(grantText.contains { $0.contains("$200.00 grant") }, "\(grantText)")
