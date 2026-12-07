@@ -183,6 +183,10 @@ public struct OpenAIMonthlyCredit: Sendable, Equatable {
             if let used {
                 guard used >= 0, !used.isNaN else { return nil }
                 remaining = Swift.max(grant - used, 0)
+                // Two published figures that disagree are not a reading of this grant:
+                // used 100 of 100 beside a published 25 remaining must not be taken
+                // as an empty grant, nor as a funded one.
+                if let publishedRemaining, publishedRemaining != remaining { return nil }
             } else if let publishedRemaining {
                 guard publishedRemaining >= 0, !publishedRemaining.isNaN else { return nil }
                 remaining = publishedRemaining
@@ -224,7 +228,10 @@ public struct OpenAIMonthlyCredit: Sendable, Equatable {
                 }
                 if let text = json[key] as? String {
                     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if let value = Decimal(string: trimmed, locale: Locale(identifier: "en_US_POSIX")),
+                    // `Decimal(string:)` reads a prefix, so "100oops" would be 100. Only
+                    // a string that is entirely a number is a figure.
+                    if trimmed.range(of: #"^-?[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil,
+                       let value = Decimal(string: trimmed, locale: Locale(identifier: "en_US_POSIX")),
                        !value.isNaN {
                         return value
                     }

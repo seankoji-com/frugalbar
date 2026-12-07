@@ -298,7 +298,9 @@ struct OpenAIMonthlyCreditSessionState {
         guard let value else { return }
         guard expectedPeriodEnd != value else { return }
         expectedPeriodEnd = value
-        if let lastPayload { apply(payload: lastPayload, now: Date()) }
+        // A replay is not a new billing response: it cannot make a failed refresh
+        // current again, so it leaves the failure in place.
+        if let lastPayload { apply(payload: lastPayload, now: Date(), isReplay: true) }
     }
 
     mutating func observe(payload: String, now: Date) {
@@ -318,7 +320,7 @@ struct OpenAIMonthlyCreditSessionState {
         apply(payload: payload, now: now)
     }
 
-    private mutating func apply(payload: String, now: Date) {
+    private mutating func apply(payload: String, now: Date, isReplay: Bool = false) {
         guard let data = payload.data(using: .utf8) else {
             markRefreshFailed()
             return
@@ -330,7 +332,9 @@ struct OpenAIMonthlyCreditSessionState {
             credit = try OpenAIMonthlyCredit.decode(data, now: now,
                 expectedPeriodEnd: expectedPeriodEnd)
             grantsSpent = credit == nil && OpenAIMonthlyCredit.allGrantsUsed(in: data)
-            didFail = false
+            if !isReplay { didFail = false }
+            // A replay under a failed refresh keeps the credit it finds marked stale.
+            if isReplay && didFail { credit?.refreshFailed = true }
         } catch {
             markRefreshFailed()
         }

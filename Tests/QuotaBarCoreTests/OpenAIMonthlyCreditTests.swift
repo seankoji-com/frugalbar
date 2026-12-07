@@ -299,6 +299,43 @@ struct OpenAIMonthlyCreditTests {
         #expect(state.status == .readFailed)
     }
 
+    @Test("figures that disagree or are only partly numbers are not a measured zero")
+    func conflictingOrMalformedFiguresAreNotSpent() throws {
+        func one(_ body: String) -> Data {
+            summary(#"{"object":"credit_grant","effective_at":"2026-10-19T00:25:31Z",\#(body)}"#)
+        }
+        // Used 100 of 100 beside a published 25 remaining: two answers, so no reading.
+        #expect(!OpenAIMonthlyCredit.allGrantsUsed(in: one(#""grant_amount":100,"used_amount":100,"remaining_amount":25"#)))
+        // The same grant with consistent figures is used up.
+        #expect(OpenAIMonthlyCredit.allGrantsUsed(in: one(#""grant_amount":100,"used_amount":100,"remaining_amount":0"#)))
+        // A prefix of a string is not a number: "100oops" must not read as 100.
+        #expect(!OpenAIMonthlyCredit.allGrantsUsed(in: one(#""grant_amount":100,"used_amount":"100oops""#)))
+        #expect(!OpenAIMonthlyCredit.allGrantsUsed(in: one(#""grant_amount":"100oops","used_amount":100"#)))
+        #expect(OpenAIMonthlyCredit.allGrantsUsed(in: one(#""grant_amount":"100.00","used_amount":" 100 ""#)))
+        // The monthly decoder refuses the same grants rather than draw them.
+        let conflicting = summary(monthly.replacingOccurrences(of: "\"used_amount\":12.34",
+            with: "\"used_amount\":12.34,\"remaining_amount\":1"))
+        #expect(try OpenAIMonthlyCredit.decode(conflicting, now: now) == nil)
+    }
+
+    @Test("a cycle-end replay does not make a failed refresh current again")
+    func replayKeepsTheFailure() throws {
+        func grants(_ id: String) -> String {
+            String(decoding: summary(#"{"object":"credit_grant","grant_amount":100,"used_amount":100,"effective_at":"2026-10-01T00:00:00Z"}"#), as: UTF8.self)
+        }
+        var state = OpenAIMonthlyCreditSessionState()
+        state.observe(payload: grants("a"), now: now)
+        #expect(state.status == .grantsSpent)
+        state.completeRead(payload: nil, now: now.addingTimeInterval(60))
+        #expect(state.status == .readFailed)
+        // The subscription's cycle end arrives while the refresh is still failed.
+        state.setExpectedPeriodEnd(date("2026-11-19T00:25:31Z"))
+        #expect(state.status == .readFailed)
+        // A real billing response is what clears it.
+        state.observe(payload: grants("a"), now: now.addingTimeInterval(900))
+        #expect(state.status == .grantsSpent)
+    }
+
     @Test("a failed subscription lookup keeps the last cycle end and grant")
     func cycleEndFailureKeepsCredit() throws {
         var state = OpenAIMonthlyCreditSessionState()
