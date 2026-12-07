@@ -15,13 +15,27 @@ from pathlib import Path
 
 LABEL = "com.seankoji.frugalbar.strata-usage"
 SQL_NAME = "strata-usage.sql"
-MAX_REPORT_BYTES = 16_384
+# A route lists every deployment that served it, so the report grows with the
+# gateway's fallback chain (about 7 KB with 24 rows when measured). Keep in step
+# with StrataUsageReport.maximumBytes.
+MAX_REPORT_BYTES = 65_536
 SSH_TARGETS = (("nas", "/usr/local/bin/docker"), ("mint", "docker"))
-SERVING_DEPLOYMENTS = {
-    "local-flash-next": "local-flash-next",
-    "review-flash": "strata-review-flash",
-    "review-free": "strata-review-free",
-}
+# Gateway routes the SQL reads. A route can be served by several deployments.
+# Keep in step with the `model_group IN` list in strata-usage.sql and
+# StrataUsageReport.knownRoutes; tests compare all three.
+ROUTES = frozenset({
+    "local-flash-next", "review-flash", "review-free", "hindsight-flash", "qwen4-35b-a3b",
+})
+LOCAL_DEPLOYMENT = "local-flash-next"
+LOCAL_DEPLOYMENT_PREFIX = "strata-"
+
+
+def served_locally(deployment):
+    """Qwen4 (Strata) served it. Any other deployment on a known route is an offload.
+
+    The export records which deployment served a request, never why it was offloaded.
+    """
+    return deployment == LOCAL_DEPLOYMENT or deployment.startswith(LOCAL_DEPLOYMENT_PREFIX)
 
 
 def positive_count(value):
@@ -90,9 +104,12 @@ def usable_report(raw, now):
         seen = set()
         for row in routes:
             route = row["requested"]
-            if route in seen or SERVING_DEPLOYMENTS[route] != row["servedBy"]:
+            deployment = row["servedBy"]
+            if (route not in ROUTES or type(deployment) is not str
+                    or not deployment
+                    or (route, deployment) in seen):
                 return False
-            seen.add(route)
+            seen.add((route, deployment))
             if not positive_count(row["requests"]):
                 return False
             for name in ("inputTokens", "outputTokens"):

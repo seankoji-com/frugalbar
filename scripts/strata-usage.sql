@@ -17,11 +17,12 @@ WITH clock AS (
     WHERE "startTime" >= (until_at - interval '7 days') AT TIME ZONE 'UTC'
       AND "startTime" < until_at AT TIME ZONE 'UTC'
       AND status = 'success'
-      AND (model_group, model_id) IN (
-          ('local-flash-next', 'local-flash-next'),
-          ('review-flash', 'strata-review-flash'),
-          ('review-free', 'strata-review-free')
+      -- Every deployment on these routes is counted. `served_locally` below says
+      -- which of them are Qwen4.
+      AND model_group IN (
+          'local-flash-next', 'review-flash', 'review-free', 'hindsight-flash', 'qwen4-35b-a3b'
       )
+      AND model_id IS NOT NULL AND model_id <> ''
 ), routes AS (
     SELECT route, deployment, count(*) AS requests,
            CASE WHEN count(prompt_tokens) = count(*) AND min(prompt_tokens) > 0
@@ -34,8 +35,10 @@ WITH clock AS (
     SELECT date_bin('15 minutes', started, chart_end) AS bucket,
            prompt_tokens AS input_tokens,
            completion_tokens AS output_tokens,
-           -- Qwen4 is the local deployment. Every other counted deployment is an offload.
-           deployment = 'local-flash-next' AS served_locally,
+           -- Qwen4 is every strata-* deployment, whichever route requested it, plus the
+           -- local-flash-next deployment. Any other deployment on a counted route is an
+           -- offload. This records who served the request, not why.
+           (left(deployment, 7) = 'strata-' OR deployment = 'local-flash-next') AS served_locally,
            -- The proxy's response-cache flag is a different metric. Only take
            -- an explicit prompt-cache count from the provider usage metadata.
            CASE WHEN jsonb_typeof(cached) = 'number' AND cached::text ~ '^[0-9]{1,18}$'

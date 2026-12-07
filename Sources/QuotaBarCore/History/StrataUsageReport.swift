@@ -3,12 +3,20 @@ import Foundation
 /// A bounded report produced from successful LiteLLM spend rows. It cannot
 /// establish the coverage of the gateway's logging during the report window.
 public struct StrataUsageReport: Decodable, Equatable, Sendable {
-    public struct Route: Decodable, Equatable, Sendable {
+    public struct Route: Decodable, Equatable, Identifiable, Sendable {
         public let requested: String
         public let servedBy: String
         public let requests: Int64
         public let inputTokens: Int64?
         public let outputTokens: Int64?
+
+        /// A route can be served by several deployments, so the route alone is not
+        /// a row's identity.
+        public var id: String { "\(requested)\u{0}\(servedBy)" }
+
+        /// True when Qwen4 (Strata) served these requests. Mirrors `served_locally`
+        /// in `scripts/strata-usage.sql`.
+        public var servedLocally: Bool { StrataUsageReport.isLocalDeployment(servedBy) }
     }
 
     public struct Chart: Decodable, Equatable, Sendable {
@@ -157,12 +165,26 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
         case report(StrataUsageReport)
     }
 
-    private static let servingDeployments = [
-        "local-flash-next": "local-flash-next",
-        "review-flash": "strata-review-flash",
-        "review-free": "strata-review-free",
+    /// The gateway routes the exporter reads. Keep in step with `ROUTES` in
+    /// `scripts/strata-usage-export.py` and the `model_group IN` list in
+    /// `scripts/strata-usage.sql`; tests compare all three.
+    static let knownRoutes: Set<String> = [
+        "local-flash-next", "review-flash", "review-free", "hindsight-flash", "qwen4-35b-a3b",
     ]
-    private static let maximumBytes = 16_384
+    static let localDeploymentPrefix = "strata-"
+    static let localDeployment = "local-flash-next"
+
+    /// Every `strata-*` deployment, and the `local-flash-next` route's own deployment,
+    /// is Qwen4. Any other deployment on a known route is an offload. The export
+    /// records which deployment served a request, never why it was offloaded.
+    static func isLocalDeployment(_ deployment: String) -> Bool {
+        deployment == localDeployment || deployment.hasPrefix(localDeploymentPrefix)
+    }
+
+    /// A route now lists every deployment that served it, so the report grows with the
+    /// gateway's fallback chain. The live export was about 7 KB with 24 rows. Keep in
+    /// step with `MAX_REPORT_BYTES` in `scripts/strata-usage-export.py`.
+    static let maximumBytes = 65_536
 
     public var requests: Int64? { total(routes.map { $0.requests }) }
     public var inputTokens: Int64? { total(routes.map(\.inputTokens)) }
@@ -192,11 +214,13 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
               report.generatedAt <= now,
               report.chart?.isValid(windowStart: report.windowStart, windowEnd: report.windowEnd) ?? true,
               report.routes.allSatisfy({ route in
-                  servingDeployments[route.requested] == route.servedBy && route.requests > 0
+                  knownRoutes.contains(route.requested)
+                      && !route.servedBy.isEmpty
+                      && route.requests > 0
                       && (route.inputTokens.map { $0 > 0 } ?? true)
                       && (route.outputTokens.map { $0 > 0 } ?? true)
               }),
-              Set(report.routes.map(\.requested)).count == report.routes.count
+              Set(report.routes.map(\.id)).count == report.routes.count
         else { return nil }
         return report
     }

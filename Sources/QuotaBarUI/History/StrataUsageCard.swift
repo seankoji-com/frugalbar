@@ -36,7 +36,7 @@ struct StrataUsageCard: View {
                         VStack(alignment: .leading, spacing: 7) { metrics(report) }
                     }
                     Divider()
-                    ForEach(report.routes, id: \.requested) { route in
+                    ForEach(report.routes) { route in
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(route.requested) → \(route.servedBy)")
                                 .font(.system(size: 11, weight: .medium))

@@ -110,15 +110,42 @@ struct StrataUsageReportTests {
             .replacingOccurrences(of: #""requests":4,"#, with: #""requests":4,"localTokens":5,"#))) == nil)
     }
 
-    @Test func onlyConfirmedServingDeploymentsAreAccepted() throws {
-        let local = #"{"requested":"local-flash-next","servedBy":"local-flash-next","requests":3,"inputTokens":100,"outputTokens":35}"#
-        let review = #"{"requested":"review-flash","servedBy":"strata-review-flash","requests":5,"inputTokens":201,"outputTokens":48}"#
-        let report = try #require(decode(local + "," + review))
-        #expect(report.requests == 8)
-        #expect(report.inputTokens == 301)
-        #expect(report.outputTokens == 83)
+    @Test func everyStrataDeploymentIsLocalAndOtherDeploymentsOnKnownRoutesAreOffloads() throws {
+        func row(_ route: String, _ deployment: String, requests: Int = 3) -> String {
+            #"{"requested":"\#(route)","servedBy":"\#(deployment)","requests":\#(requests),"inputTokens":100,"outputTokens":35}"#
+        }
+        let local = row("local-flash-next", "local-flash-next")
+        let review = row("review-flash", "strata-review-flash", requests: 5)
+        let hindsight = row("hindsight-flash", "strata-hindsight-flash")
+        let qwen = row("qwen4-35b-a3b", "strata-qwen4-35b-a3b")
+        let offload = row("review-flash", "opencode-go-delta-review-flash")
+
+        let report = try #require(decode([local, review, hindsight, qwen, offload].joined(separator: ",")))
+        #expect(report.requests == 17)
+        #expect(report.inputTokens == 500)
+        #expect(report.outputTokens == 175)
+        // Strata serves every route that requested it, and the same route's other deployment is an offload.
+        #expect(report.routes.filter(\.servedLocally).map(\.servedBy)
+            == ["local-flash-next", "strata-review-flash", "strata-hindsight-flash", "strata-qwen4-35b-a3b"])
+        #expect(report.routes.filter { !$0.servedLocally }.map(\.servedBy) == ["opencode-go-delta-review-flash"])
+        #expect(Set(report.routes.map(\.id)).count == 5)  // One route, two deployments: distinct rows.
+
+        // An export written before this change names only the old pairs, and still reads.
+        #expect(decode(local + "," + review + "," + row("review-free", "strata-review-free")) != nil)
+
         #expect(decode(local + "," + local) == nil)
-        #expect(decode(review.replacingOccurrences(of: "strata-review-flash", with: "opencode-go-delta-review-flash")) == nil)
+        #expect(decode(row("review-flash", "")) == nil)
+        // A long deployment id is data, not a defect.
+        #expect(decode(row("review-flash", String(repeating: "x", count: 200))) != nil)
+        // A large fallback chain still reads: well past the old 16 KB cap, inside the new one.
+        let many = (0..<120).map { row("review-flash", "offload-deployment-\($0)-review-flash") }
+        #expect(decode(many.joined(separator: ",")) != nil)
+        let tooMany = (0..<400).map { row("review-free", "offload-deployment-\($0)-" + String(repeating: "y", count: 200)) }
+        #expect(decode(tooMany.joined(separator: ",")) == nil)
+        #expect(decode(row("another-route", "strata-another-route")) == nil)
+        #expect(!StrataUsageReport.isLocalDeployment("xstrata-review-flash"))
+        #expect(!StrataUsageReport.isLocalDeployment("Strata-review-flash"))
+        #expect(!StrataUsageReport.isLocalDeployment(""))
     }
 
     @Test func anUnknownCounterPreventsAFalseTotal() throws {

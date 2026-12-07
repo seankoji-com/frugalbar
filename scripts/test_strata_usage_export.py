@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import plistlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -86,12 +87,74 @@ class StrataUsageExportTests(unittest.TestCase):
         self.assertFalse(usable(dict(measured, localTokens=0)))
         self.assertFalse(usable(dict(measured, localTokens=130)))
 
-    def test_only_the_expected_serving_deployment_is_accepted(self):
+    def test_every_strata_deployment_is_local_and_other_deployments_are_offloads(self):
+        for deployment in ("strata-review-flash", "strata-review-free", "strata-hindsight-flash",
+                           "strata-qwen4-35b-a3b", "local-flash-next"):
+            self.assertTrue(exporter.served_locally(deployment), deployment)
+        for deployment in ("opencode-go-delta-review-flash", "dsf-review-flash", "xstrata-review-flash",
+                           "Strata-review-flash", "strata", ""):
+            self.assertFalse(exporter.served_locally(deployment), deployment)
+
+    def test_routes_accept_every_strata_deployment_and_any_offload_beside_it(self):
+        def row(route, deployment, requests=3):
+            return {"requested": route, "servedBy": deployment, "requests": requests,
+                    "inputTokens": 100, "outputTokens": 10}
+
+        def usable(*rows):
+            return exporter.usable_report(json.dumps(dict(REPORT, routes=list(rows))).encode(), NOW)
+
+        review = row("review-flash", "strata-review-flash")
+        offload = row("review-flash", "opencode-go-delta-review-flash")
         self.assertTrue(exporter.usable_report(RAW, NOW))
-        fallback = RAW.replace(b"strata-review-flash", b"opencode-go-delta-review-flash")
-        self.assertFalse(exporter.usable_report(fallback, NOW))
+        self.assertTrue(usable(
+            row("hindsight-flash", "strata-hindsight-flash"),
+            row("qwen4-35b-a3b", "strata-qwen4-35b-a3b"),
+            row("local-flash-next", "local-flash-next"),
+            row("review-free", "strata-review-free"),
+            review, offload,
+        ))
+        # An offload deployment is a reading, not a defect; so is one route with several deployments.
+        self.assertTrue(usable(offload))
+        # A route is identified with its deployment, so only the same pair twice is a duplicate.
+        self.assertFalse(usable(review, review))
+        self.assertFalse(usable(row("review-flash", ""), review))
+        self.assertFalse(usable(dict(review, servedBy=None)))
+        # A long deployment id, or many of them, is real data and must not stop the export;
+        # only the report's byte cap bounds it.
+        self.assertTrue(usable(row("review-flash", "x" * 200)))
+        many = [row("review-flash", f"offload-deployment-{n:03}-review-flash") for n in range(120)]
+        self.assertTrue(usable(*many))
+        self.assertFalse(usable(*many, *[row("review-free", f"offload-deployment-{n:04}-" + "y" * 200)
+                                         for n in range(300)]))
+        self.assertFalse(usable(row("another-route", "strata-another-route")))
         self.assertFalse(exporter.usable_report(RAW.replace(b"null", b"0"), NOW))
         self.assertFalse(exporter.usable_report(RAW, datetime(2026, 12, 2, 11, tzinfo=timezone.utc)))
+
+    def test_sql_exporter_and_app_decoder_agree_on_the_route_table(self):
+        root = SCRIPT.parent.parent
+        sql = SCRIPT.with_name(exporter.SQL_NAME).read_text()
+        swift = (root / "Sources/QuotaBarCore/History/StrataUsageReport.swift").read_text()
+
+        in_list = re.search(r"model_group IN \(([^)]*)\)", sql)
+        self.assertIsNotNone(in_list)
+        self.assertEqual(set(re.findall(r"'([^']+)'", in_list.group(1))), set(exporter.ROUTES))
+
+        known = re.search(r"knownRoutes: Set<String> = \[([^\]]*)\]", swift)
+        self.assertIsNotNone(known)
+        self.assertEqual(set(re.findall(r'"([^"]+)"', known.group(1))), set(exporter.ROUTES))
+
+        # The whole predicate, not its two comparisons: turning the OR into an AND would put
+        # every request on the offload side while each fragment still appeared in the file.
+        prefix = exporter.LOCAL_DEPLOYMENT_PREFIX
+        predicate = (f"(left(deployment, {len(prefix)}) = '{prefix}' "
+                     f"OR deployment = '{exporter.LOCAL_DEPLOYMENT}') AS served_locally")
+        self.assertIn(predicate, re.sub(r"\s+", " ", sql))
+        self.assertEqual(len(re.findall(r"AS served_locally", sql)), 1)
+        self.assertIn(f'localDeploymentPrefix = "{prefix}"', swift)
+        self.assertIn(f'localDeployment = "{exporter.LOCAL_DEPLOYMENT}"', swift)
+        cap = re.search(r"maximumBytes = ([0-9_]+)", swift)
+        self.assertIsNotNone(cap)
+        self.assertEqual(int(cap.group(1).replace("_", "")), exporter.MAX_REPORT_BYTES)
 
     def test_standby_is_skipped_and_the_primary_supplies_the_export(self):
         hosts = []
