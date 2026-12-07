@@ -96,6 +96,20 @@ public struct OpenAIMonthlyCredit: Sendable, Equatable {
         )
     }
 
+    /// True when the summary lists at least one grant and every one of them is
+    /// read in full and has nothing left. That is a measured zero across the
+    /// listed grants, and it says nothing about which of them is the monthly
+    /// benefit, so no grant is chosen. One grant that cannot be read in full
+    /// may still hold money, so it makes the answer false.
+    public static func allGrantsUsed(in data: Data) -> Bool {
+        guard let root = try? JSONSerialization.jsonObject(with: data),
+              let summary = summaryObject(root) else { return false }
+        let published = grantObjects(summary)
+        guard !published.isEmpty else { return false }
+        let grants = published.compactMap { Grant(json: $0) }
+        return grants.count == published.count && grants.allSatisfy { $0.remaining == 0 }
+    }
+
     // MARK: - Shape tolerance
 
     /// The summary is normally the root object; accept the one-object wrappers

@@ -160,9 +160,17 @@ struct WalletPresentation: Equatable, Sendable {
                     meter: promo.fraction == nil ? nil : .credit(promo.barMetrics),
                     spoken: promo.spoken))
             } else if let status = snapshot.openAIMonthlyCreditStatus {
+                // Every listed grant used up is a measured zero (owner, 7 Dec 2026), so
+                // it is drawn as one: "$0.00 left" in the error red, without a bar or a
+                // chosen grant. Any other status is a state of the connection, not a
+                // figure.
+                let spent = status == .grantsSpent
                 rows.append(Row(
                     id: snapshot.id + "#promo", vendor: snapshot.vendorId,
-                    title: titled("ChatGPT API"), figure: status.label, tone: .unknown,
+                    title: titled("ChatGPT API"),
+                    figure: spent ? "\(MoneyText.format(0, code: "USD")) left" : status.label,
+                    figureRole: spent ? "left" : nil,
+                    tone: spent ? .exhausted : .unknown,
                     spoken: "ChatGPT API, \(status.label). \(status.detail)"))
             }
             if let credit = p.monthlyCredit {

@@ -260,6 +260,45 @@ struct OpenAIMonthlyCreditTests {
         #expect(state.status == .awaitingBilling)
     }
 
+    /// The owner's billing page on 7 Dec 2026 listed three grants, all Inactive with
+    /// $0.00 left and no expiry. None is a current monthly grant, and every one is
+    /// used up, so the answer is a measured zero and no grant is chosen.
+    @Test("a summary whose every grant is used up is a measured zero, not a chosen grant")
+    func everyGrantUsed() throws {
+        func grant(_ amount: Int, effective: String) -> String {
+            #"{"object":"credit_grant","grant_amount":\#(amount),"used_amount":\#(amount),"effective_at":"\#(effective)"}"#
+        }
+        let spent = [grant(100, effective: "2026-11-19T00:00:00Z"),
+                     grant(116, effective: "2026-11-01T00:00:00Z"),
+                     grant(5, effective: "2026-02-01T00:00:00Z")].joined(separator: ",")
+        #expect(try OpenAIMonthlyCredit.decode(summary(spent), now: now) == nil)
+        #expect(OpenAIMonthlyCredit.allGrantsUsed(in: summary(spent)))
+
+        var state = OpenAIMonthlyCreditSessionState()
+        state.observe(payload: String(decoding: summary(spent), as: UTF8.self), now: now)
+        #expect(state.credit == nil)
+        #expect(state.status == .grantsSpent)
+
+        // Not claimed when the answer is not known.
+        #expect(!OpenAIMonthlyCredit.allGrantsUsed(in: summary("")))                    // No grants listed.
+        #expect(!OpenAIMonthlyCredit.allGrantsUsed(in: summary(spent + ",{\"object\":\"credit_grant\"}")))  // One unreadable.
+        #expect(!OpenAIMonthlyCredit.allGrantsUsed(in: summary(spent + "," + purchased)))  // $30 left.
+        #expect(!OpenAIMonthlyCredit.allGrantsUsed(in: Data("not json".utf8)))
+        #expect(!OpenAIMonthlyCredit.allGrantsUsed(in: Data(#"{"object":"list"}"#.utf8)))
+
+        // A later summary with money left clears it, and a current grant replaces the status.
+        state.observe(payload: String(decoding: summary(spent + "," + purchased), as: UTF8.self), now: now)
+        #expect(state.status == .noCurrentGrant)
+        state.observe(payload: String(decoding: summary(spent + "," + monthly), as: UTF8.self), now: now)
+        #expect(state.status == nil)
+        #expect(state.credit?.grantUSD == 200)
+        // A failed read outranks it.
+        state.observe(payload: String(decoding: summary(spent), as: UTF8.self), now: now.addingTimeInterval(86_400 * 40))
+        #expect(state.status == .grantsSpent)
+        state.completeRead(payload: nil, now: now)
+        #expect(state.status == .readFailed)
+    }
+
     @Test("a failed subscription lookup keeps the last cycle end and grant")
     func cycleEndFailureKeepsCredit() throws {
         var state = OpenAIMonthlyCreditSessionState()
