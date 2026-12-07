@@ -59,8 +59,20 @@ struct QwenStackedAreaChart: View {
         }
     }
 
-    private var totals: (local: Int64, offloaded: Int64)? {
-        metric == .tokens ? chart.tokenTotals : chart.routingTotals
+    /// The legend's totals, and how many intervals with requests they leave out. A request
+    /// splits in every interval, so the request totals never skip one. A token interval
+    /// that was not fully counted has no figure and is left out, never counted as zero.
+    private var totals: (local: Int64, offloaded: Int64, skipped: Int)? {
+        if metric == .tokens {
+            return chart.countedTokenTotals.map { ($0.local, $0.offloaded, $0.skippedIntervals) }
+        }
+        return chart.routingTotals.map { ($0.local, $0.offloaded, 0) }
+    }
+
+    private func skippedNote(_ skipped: Int) -> String {
+        skipped == 1
+            ? "1 interval whose tokens were not all counted is left out of these shares."
+            : "\(skipped) intervals whose tokens were not all counted are left out of these shares."
     }
 
     var body: some View {
@@ -108,6 +120,7 @@ struct QwenStackedAreaChart: View {
         .font(.system(size: 9).monospacedDigit())
         .foregroundStyle(Theme.onSurfaceVariant)
         .fixedSize()
+        .help(totals.flatMap { $0.skipped > 0 ? skippedNote($0.skipped) : nil } ?? "")
     }
 
     private func legendRow<Logo: View>(name: String, side: Int64?, @ViewBuilder logo: () -> Logo) -> some View {
@@ -117,10 +130,15 @@ struct QwenStackedAreaChart: View {
         }
     }
 
-    /// A side's share of the six-hour total, or a dash when the export could not
-    /// split every interval.
+    /// A side's share of the six-hour total, or a dash when nothing could be split. An
+    /// asterisk marks a share taken over only the intervals that were fully counted.
     private func shareText(_ side: Int64?) -> String {
-        guard let side, let totals, totals.local + totals.offloaded > 0 else { return "—" }
+        guard let percent = sharePercent(side), let totals else { return "—" }
+        return totals.skipped > 0 ? percent + "*" : percent
+    }
+
+    private func sharePercent(_ side: Int64?) -> String? {
+        guard let side, let totals, totals.local + totals.offloaded > 0 else { return nil }
         let share = Double(side) / Double(totals.local + totals.offloaded)
         return share.formatted(.percent.precision(.fractionLength(0)))
     }
@@ -280,9 +298,10 @@ struct QwenStackedAreaChart: View {
         let overall: String
         if let totals {
             let all = totals.local + totals.offloaded
-            let qwen = shareText(totals.local)
-            let dsf = shareText(totals.offloaded)
-            overall = "Over six hours, \(all.formatted()) \(metric == .tokens ? "tokens" : "requests"): Qwen4 \(qwen), DSF \(dsf). "
+            let qwen = sharePercent(totals.local) ?? "unavailable"
+            let dsf = sharePercent(totals.offloaded) ?? "unavailable"
+            let note = totals.skipped > 0 ? " " + skippedNote(totals.skipped) : ""
+            overall = "Over six hours, \(all.formatted()) \(metric == .tokens ? "tokens" : "requests"): Qwen4 \(qwen), DSF \(dsf).\(note) "
         } else {
             overall = "Six-hour split unavailable. "
         }

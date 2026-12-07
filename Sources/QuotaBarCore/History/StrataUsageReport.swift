@@ -145,6 +145,33 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
             return (local, offloaded)
         }
 
+        /// Token totals by side across the intervals whose tokens were all counted and
+        /// split, and how many intervals with requests were left out because they were
+        /// not. A request without both counters cannot be given a token figure, and the
+        /// interval's total is unknown, so it adds to neither side; the caller says so
+        /// rather than drawing the sum as the whole six hours. Nil when no interval
+        /// published a split (an export from before the split), because then there is
+        /// nothing to count, and on overflow.
+        public var countedTokenTotals: (local: Int64, offloaded: Int64, skippedIntervals: Int)? {
+            guard hasTokenSplit else { return nil }
+            var local: Int64 = 0
+            var offloaded: Int64 = 0
+            var skipped = 0
+            for bucket in buckets {
+                guard let bucketLocal = bucket.localTokens, let bucketOffloaded = bucket.offloadedTokens else {
+                    if bucket.requests > 0 { skipped += 1 }
+                    continue
+                }
+                let (nextLocal, localOverflow) = local.addingReportingOverflow(bucketLocal)
+                let (nextOffloaded, offloadedOverflow) = offloaded.addingReportingOverflow(bucketOffloaded)
+                guard !localOverflow, !offloadedOverflow else { return nil }
+                local = nextLocal
+                offloaded = nextOffloaded
+            }
+            guard !local.addingReportingOverflow(offloaded).overflow else { return nil }
+            return (local, offloaded, skipped)
+        }
+
         fileprivate func isValid(windowStart: Date, windowEnd: Date) -> Bool {
             end <= windowEnd && windowEnd.timeIntervalSince(end) < Self.bucketDuration
                 && end.timeIntervalSince1970.truncatingRemainder(dividingBy: Self.bucketDuration) == 0

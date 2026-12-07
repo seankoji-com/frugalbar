@@ -17,8 +17,13 @@ or another fallback. The
 legend beside the chart gives each side's share of
 the six hours. The export records which deployment served each request, not why
 it was offloaded. An interval whose tokens were not all counted has no token
-split, so it leaves a gap, and the legend shows a dash rather than a partial
-share. An export written before the split carries no figures, so the chart
+split, so it leaves a gap in the chart. On the Tokens view the legend then takes
+each side's share over the intervals that were fully counted, marks it with an
+asterisk, and says in its tooltip and spoken label how many intervals were left
+out. A request whose input or output counter is missing or zero cannot be given
+a token figure, and the log cannot tell an empty reply from a lost counter, so
+the exporter never counts it as zero. The Requests view always splits, because
+every request counts. An export without any token split shows a dash. An export written before the split carries no figures, so the chart
 draws the plain total instead of guessing. Rerun
 `frugalbar-strata-usage --install` after upgrading to pick up the new exporter.
 Late-arriving spend records can update earlier intervals on the next export.
