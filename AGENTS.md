@@ -1054,23 +1054,22 @@ asks `/api/account` (`accountQuery`) and records `signedOut` only on claude.ai's
 own answer: a 401, or a 403 whose JSON error is an `authentication_error` or
 names `account_session_invalid`. A firewall page, a malformed body, another
 denial or a timeout changes nothing; `refreshQuery`'s account reads use the same
-rule. Answers are ordered by where they landed in the page (`SignInStamp`): a
-sequence the billing observer and both account scripts share per document
-(`window.__frugalbarEvidence`, `{doc, seq}`, `doc` being the document's first
-wall-clock reading so a later navigation is later), taken as each `/api/account`
-or billing response lands. Never order them by when callbacks ran or messages
-reached Swift (the bridge can deliver a billing answer after a newer 401), and
-never by a clock: WebKit recomputes `performance.timeOrigin` from a wall clock
-that can step back. An answer with no stamp is no sign-in evidence. Two answers
-sharing a place resolve to signed out, so an unknown never reads as a sign-in. A
-billing observation that landed mid-read outranks only the answers before it,
-and a later 401 in the same read still counts. Only a decoded linked entitlement
-counts as sign-in evidence from the page's own billing fetch; an empty body or an
-unrecognised status does not. One cadence gates both account checks
-(`accountCheckAllowed`, once a minute); while signed out the check runs ahead of
-the billing throttle and any billing `Retry-After` (`accountCheckDue`), so a
-sign-in in Settings clears the line. A read whose account check returns after a
-Disconnect or reconnect stops there and starts no further request. The Wallet then draws "API
+rule. **Only FrugalBar's own account reads set the verdict.** They run one at a
+time (`pendingRead`, `CoalescedRead`), so the order they finish is the order
+they asked, and within one bracketed read the later answer decides. The page's
+own billing traffic never sets it. Do not reintroduce ordering across the two
+sources: wall-clock timestamps, `performance.timeOrigin` (WebKit recomputes it
+from the wall clock) and a per-document sequence were each tried and each could
+be reversed, by a slow message bridge, a clock step or a navigation. A decoded
+linked entitlement seen while signed out only asks the next poll to check at
+once. Account answers count even when the page switched billing query mid-read;
+only the billing half is discarded. One cadence gates both account checks
+(`accountCheckAllowed`, once a minute; a clock that stepped back allows a
+check); while signed out the check runs ahead of the billing throttle and any
+billing `Retry-After` (`accountCheckDue`), so a sign-in in Settings clears the
+line. A read checks its connection (`isCurrent`) before any WebKit work and
+again after its account check, so a Disconnect, even one landing while the read
+was queued, stops it. The Wallet then draws "API
 Credit · Signed out" with the sign-in remedy, in place of any credit the session
 cached before the sign-out; the Console's own lines stay. FrugalBar cannot renew
 the session: WebKit holds the cookie, and this app never reads it.
