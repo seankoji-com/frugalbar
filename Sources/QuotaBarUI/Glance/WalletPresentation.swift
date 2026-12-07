@@ -104,7 +104,7 @@ struct WalletPresentation: Equatable, Sendable {
                         figure: unread ? (snapshot.status.unavailableReason?.headline ?? "No reading") : p.valueLabel,
                         figureRole: unread ? nil
                             : Self.role(for: snapshot.metric, label: p.valueLabel, basis: snapshot.currencyBasis),
-                        tone: unread ? .unknown : (Self.isNegative(snapshot.metric) ? .negative : .normal),
+                        tone: unread ? .unknown : Self.balanceTone(snapshot.metric, basis: snapshot.currencyBasis),
                         balanceSeriesID: BalanceSeries.of(snapshot)?.id,
                         spoken: p.accessibilityLabel))
                 } else {
@@ -322,7 +322,8 @@ struct WalletPresentation: Equatable, Sendable {
         let stale = failure.map { ". Last reading \(credit.measuredAt.formatted()). \($0.headline). \($0.remedy)" } ?? ""
         let balance = credit.money(credit.balance)
         var rows = [Row(id: "claude.console.balance", vendor: .claude, title: Self.consoleBalanceTitle(credit.organization),
-                        tag: tag, figure: balance, tone: credit.balance < 0 ? .negative : .normal,
+                        tag: tag, figure: balance,
+                        tone: credit.balance < 0 ? .negative : (credit.balance == 0 ? .exhausted : .normal),
                         spoken: "Claude Console total API credit balance\(name), \(balance)\(stale)")]
         if let grant = credit.subscriptionGrant(at: now) {
             let remaining = credit.money(grant.remaining)
@@ -374,7 +375,7 @@ struct WalletPresentation: Equatable, Sendable {
         return Row(id: entry.vendorId.rawValue + "#" + entry.id, vendor: entry.vendorId,
                    title: title(prefixed(name, with: providerName(entry.vendorId))), tag: tag,
                    figure: e.figure, figureRole: role(for: entry.metric, label: e.figure),
-                   tone: isNegative(entry.metric) ? .negative : .normal,
+                   tone: balanceTone(entry.metric, basis: entry.currencyBasis),
                    balanceSeriesID: BalanceSeries.of(entry)?.id,
                    spoken: e.spoken(stale: tag == "last reading"))
     }
@@ -425,5 +426,21 @@ struct WalletPresentation: Equatable, Sendable {
     static func isNegative(_ metric: MetricType) -> Bool {
         if case .currency(let balance, _, _, _) = metric { return balance < 0 }
         return false
+    }
+
+    /// An overdrawn balance and an empty one are both drawn in the error red (owner,
+    /// 7 Dec 2026: a zero balance reads as spent). Only a figure that is a balance
+    /// can be empty: a lifetime-spend total of zero means nothing was spent, and a
+    /// credit count the vendor did not publish (`nil`) is not a zero.
+    static func balanceTone(_ metric: MetricType, basis: CurrencyBasis?) -> Tone {
+        if isNegative(metric) { return .negative }
+        switch metric {
+        case .currency(let balance, _, _, _) where basis != .lifetimeSpend && balance == 0:
+            return .exhausted
+        case .credits(let remaining?, _) where remaining == 0:
+            return .exhausted
+        default:
+            return .normal
+        }
     }
 }

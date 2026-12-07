@@ -22,27 +22,60 @@ struct BalanceSparklineTests {
         #expect(BalanceSparklinePresentation.make(from: [point(0, "10.00")]) == nil)
     }
 
-    /// A flat series has no top or bottom. Centred, it reads as "unchanged";
-    /// pinned to 0 it would read as a reserve that emptied.
-    @Test("a flat series is centred, not pinned to an edge")
-    func flatSeriesIsCentred() throws {
-        let p = try #require(BalanceSparklinePresentation.make(from: [
+    /// Zero is the floor of every balance chart (owner, 7 Dec 2026). A flat series
+    /// at a real balance sits at its own height, which is the top of its own box;
+    /// a flat series at zero sits on the floor, where an empty balance belongs.
+    @Test("a flat series at a balance sits at the top, and one at zero sits on the floor")
+    func flatSeriesSitsAgainstZero() throws {
+        let flat = try #require(BalanceSparklinePresentation.make(from: [
             point(0, "25.00"), point(3600, "25.00"), point(7200, "25.00")]))
-        #expect(p.isFlat)
-        #expect(p.points.allSatisfy { $0.y == 0.5 })
-        #expect(p.change == 0)
-        #expect(p.minValue == Decimal(string: "25.00"))
-        #expect(p.maxValue == Decimal(string: "25.00"))
+        #expect(flat.isFlat)
+        #expect(flat.points.allSatisfy { $0.y == 1.0 })
+        #expect(flat.change == 0)
+        #expect(flat.minValue == Decimal(string: "25.00"))
+        #expect(flat.maxValue == Decimal(string: "25.00"))
+        #expect(flat.ceilingValue == Decimal(string: "25.00"))
+
+        let empty = try #require(BalanceSparklinePresentation.make(from: [
+            point(0, "0.00"), point(3600, "0.00"), point(7200, "0.00")]))
+        #expect(empty.isFlat)
+        #expect(empty.points.allSatisfy { $0.y == 0.0 })
+        #expect(empty.ceilingValue == 0)
+    }
+
+    /// An overdrawn balance has no room below the floor: it is drawn on it, and
+    /// the signed figure beside the line says how far under zero it is.
+    @Test("an overdrawn balance is drawn on the floor, never below or in the middle")
+    func overdrawnBalanceIsOnTheFloor() throws {
+        let overdrawn = try #require(BalanceSparklinePresentation.make(from: [
+            point(0, "-0.01"), point(3600, "-0.01")]))
+        #expect(overdrawn.points.allSatisfy { $0.y == 0.0 })
+        #expect(overdrawn.ceilingValue == 0)
+
+        let crossing = try #require(BalanceSparklinePresentation.make(from: [
+            point(0, "4.00"), point(3600, "0.00"), point(7200, "-1.00")]))
+        #expect(crossing.points.map(\.y) == [1.0, 0.0, 0.0])
+        #expect(crossing.minValue == Decimal(string: "-1.00"))
+    }
+
+    /// The line is measured from zero, so a balance that is nearly empty sits near
+    /// the floor, and one that fell by a tenth does not look drained.
+    @Test("heights are a share of the highest figure, measured from zero")
+    func heightsAreMeasuredFromZero() throws {
+        let p = try #require(BalanceSparklinePresentation.make(from: [
+            point(0, "10.00"), point(3600, "5.00"), point(7200, "0.50")]))
+        #expect(p.points.map(\.y) == [1.0, 0.5, 0.05])
     }
 
     /// The newest reading is the right-hand end and the highest reading is the
-    /// top — a balance that fell ends low, not high.
-    @Test("a falling series normalises the newest reading to the bottom")
+    /// top; a balance that fell ends lower, measured from zero.
+    @Test("a falling series ends lower than it began")
     func fallingSeriesNormalises() throws {
         let p = try #require(BalanceSparklinePresentation.make(from: [
             point(0, "210.00"), point(3600, "200.00"), point(7200, "179.50")]))
         #expect(p.points.first?.y == 1.0)
-        #expect(p.points.last?.y == 0.0)
+        let last = try #require(p.points.last?.y)
+        #expect(abs(last - 179.5 / 210.0) < 1e-9)
         #expect(p.points.first?.x == 0.0)
         #expect(p.points.last?.x == 1.0)
         #expect(p.latestValue == Decimal(string: "179.50"))

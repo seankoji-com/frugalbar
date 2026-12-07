@@ -287,6 +287,42 @@ struct UXRenderTests {
             name: "wallet-trends", directory: directory)
     }
 
+    /// Zero is the floor of every balance trend and a zero balance is red (owner,
+    /// 7 Dec 2026), from the figures in the owner's Wallet: DeepSeek overdrawn by a
+    /// cent, OpenRouter drained to zero, Refuseless unchanged at a real balance.
+    @Test func renderWalletZeroFloor() async throws {
+        let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]!)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let now = GlanceFixtures.now
+        let snapshots = [
+            GlanceFixtures.balance("deepseek", .deepseek, "DeepSeek", Decimal(string: "-0.01")!),
+            GlanceFixtures.balance("openrouter", .openrouter, "OpenRouter", 0),
+            GlanceFixtures.balance("refuseless", .refuseless, "Refuseless", Decimal(string: "24.46")!),
+        ]
+        let wallet = WalletPresentation(snapshots: GlancePresentation(snapshots: snapshots, now: now).walletSnapshots,
+                                        now: now)
+        func readings(_ values: [Decimal]) -> [BalancePoint] {
+            values.enumerated().map { BalancePoint(measuredAt: now.addingTimeInterval(Double($0.offset - values.count) * 600), value: $0.element) }
+        }
+        var series: [String: [BalancePoint]] = [:]
+        for row in wallet.rows {
+            guard let id = row.balanceSeriesID else { continue }
+            switch row.vendor {
+            case .deepseek: series[id] = readings([Decimal(string: "-0.01")!, Decimal(string: "-0.01")!, Decimal(string: "-0.01")!])
+            case .openrouter: series[id] = readings([9, 9, 8, 6, 6, 3, 0, 0])
+            default: series[id] = readings([Decimal(string: "24.46")!, Decimal(string: "24.46")!])
+            }
+        }
+        for light in [false, true] {
+            try await save(WalletSection(presentation: wallet, balanceSeries: series, now: now)
+                .padding(Theme.edgeMargin).frame(width: PopoverRootView.popoverWidth).background(Theme.surface),
+                name: light ? "wallet-zero-floor-light" : "wallet-zero-floor", directory: directory, light: light)
+        }
+        #expect(wallet.rows.first { $0.vendor == .openrouter }?.tone == .exhausted)
+        #expect(wallet.rows.first { $0.vendor == .deepseek }?.tone == .negative)
+        #expect(wallet.rows.first { $0.vendor == .refuseless }?.tone == .normal)
+    }
+
     /// A direct balance that could not be read shows its next step under the
     /// name (owner-facing review, 30 Nov 2026): a firewall block, a throttle,
     /// and a carried-over figure whose newest poll failed.
