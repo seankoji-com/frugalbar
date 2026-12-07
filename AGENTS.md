@@ -302,8 +302,12 @@ Gating the read instead of the write makes an outage erase the user's history.
 
 The popover's inline strip and the inspector's balance card both draw from
 `BalanceSparklinePresentation.make`, which returns nil below two readings — one
-observation is not a trend — and centres a flat series rather than pinning it to
-an edge, where it would read as a reserve that emptied. The inspector's empty
+observation is not a trend — and measures every series from zero (owner, 7 Dec
+2026): zero, or an overdrawn figure, is the bottom edge and the highest reading
+is the top, so an empty balance reads as empty and is never centred. A zero
+balance's figure is drawn in the error red like an overdrawn one
+(`WalletPresentation.balanceTone`), except a lifetime-spend total, which is not a
+balance. The inspector's empty
 states say *why* there is no line (no readings, one reading, or a failed read),
 never a blank axis. Its caption takes its direction from
 `BalanceSparklinePresentation.Trend.of(change:)`, not from the sign of a

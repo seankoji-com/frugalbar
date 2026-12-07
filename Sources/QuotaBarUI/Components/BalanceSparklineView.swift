@@ -78,10 +78,10 @@ struct BalanceChartView: View {
                 AxisGridLine().foregroundStyle(Theme.outlineVariant.opacity(0.3))
                 AxisValueLabel {
                     if let fraction = value.as(Double.self) {
-                        // The axis' own ends are the series' real extremes, so
-                        // they are labelled with the figures the vendor
-                        // published — never with the normalised position.
-                        Text(format(fraction >= 0.5 ? presentation.maxValue : presentation.minValue))
+                        // The axis' ends are zero and the series' highest
+                        // figure, labelled with real figures — never with the
+                        // normalised position.
+                        Text(format(fraction >= 0.5 ? presentation.ceilingValue : 0))
                             .font(.system(size: 9))
                             .foregroundStyle(Theme.outline)
                     }
