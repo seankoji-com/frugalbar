@@ -1387,6 +1387,17 @@ public struct SystemHealthSummary: Sendable {
             self.name = name
             self.reason = reason
         }
+
+        /// The provider's name, with its account when it has named ones. Two Claude
+        /// accounts or two Antigravity accounts share a vendor name, so "Gemini,
+        /// Offline" would not say which one to fix.
+        static func name(of snapshot: QuotaSnapshot) -> String {
+            let account = snapshot.claudeAccount?.name ?? snapshot.antigravityAccount?.name
+            guard let account, !account.isEmpty, !snapshot.displayName.contains(account) else {
+                return snapshot.displayName
+            }
+            return "\(snapshot.displayName) · \(account)"
+        }
     }
     /// The providers counted by `failedCount`, in snapshot order.
     public let failedProviders: [Problem]
@@ -1422,13 +1433,13 @@ public struct SystemHealthSummary: Sendable {
                 if snap.status.unavailableReason != .notConfigured {
                     failed += 1
                     failedProviders.append(Problem(
-                        name: snap.displayName,
+                        name: Problem.name(of: snap),
                         reason: snap.status.unavailableReason?.headline ?? "No reading"))
                 }
             case .measured:
                 if let staleReading = snap.staleReading {
                     stale += 1
-                    staleProviders.append(Problem(name: snap.displayName, reason: staleReading.reason.headline))
+                    staleProviders.append(Problem(name: Problem.name(of: snap), reason: staleReading.reason.headline))
                 }
                 switch snap.status.urgency {
                 case .none:     healthy += 1

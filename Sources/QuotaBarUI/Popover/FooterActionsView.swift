@@ -137,11 +137,11 @@ struct FooterActionsView: View {
                         Image(systemName: eventsReadFailed ? "exclamationmark.triangle.fill" : "bell.fill")
                             .font(.system(size: 10))
                             .foregroundStyle(eventsReadFailed ? Theme.tertiary : (eventCount > 0 ? Theme.primary : Theme.onSurfaceVariant))
-                        // "new" is a recorded fact now: opening the list stores the
-                        // newest event seen (`QuotaStore.markEventsSeen`), and only
-                        // later events count. Before that it said "recent" because
+                        // "new" is a recorded fact now: opening the list stores the ids
+                        // of the events counted (`QuotaStore.markEventsSeen`), and only
+                        // events not in it count. Before that it said "recent" because
                         // nothing could be cleared.
-                        Text(eventCount == 0 || eventsReadFailed ? "Events" : "\(eventCount) new")
+                        Text(eventCount == 0 || eventsReadFailed ? "Events" : "\(eventCount > 99 ? "99+" : String(eventCount)) new")
                     }
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(eventCount > 0 && !eventsReadFailed ? Theme.primary : Theme.onSurfaceVariant)

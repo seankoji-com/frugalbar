@@ -21,30 +21,49 @@ struct FooterProblemsAndEventsTests {
 
     @Test("the tooltip and the spoken label name each unreadable and stale provider with its reason")
     func problemsAreNamed() throws {
+        let rateLimited = UnavailableReason.rateLimited(retryAfter: nil)
         let summary = SystemHealthSummary.compute(from: [
-            snapshot(.deepseek, .unavailable(.rateLimited(retryAfter: nil))),
+            snapshot(.deepseek, .unavailable(rateLimited)),
             snapshot(.kiro, .unavailable(.offline)),
-            snapshot(.claude, .healthy, stale: .offline),
+            snapshot(.claude, .healthy, stale: .timedOut),
             snapshot(.gemini, .healthy),
             snapshot(.openrouter, .unavailable(.notConfigured)),  // Skipped, never a failure.
         ])
         #expect(summary.failedProviders.map(\.name) == [VendorIdentifier.deepseek.displayName, VendorIdentifier.kiro.displayName])
         #expect(summary.staleProviders.map(\.name) == [VendorIdentifier.claude.displayName])
 
+        // Each line carries its own provider's reason, not a shared placeholder.
         let detail = try #require(SystemHealthPresentation.problemsDetail(for: summary))
+        #expect(detail.contains("• \(VendorIdentifier.deepseek.displayName): \(rateLimited.headline)"))
+        #expect(detail.contains("• \(VendorIdentifier.kiro.displayName): \(UnavailableReason.offline.headline)"))
+        #expect(detail.contains("• \(VendorIdentifier.claude.displayName): \(UnavailableReason.timedOut.headline)"))
+        #expect(rateLimited.headline != UnavailableReason.offline.headline)
         #expect(detail.contains("Not readable"))
-        #expect(detail.contains("• \(VendorIdentifier.deepseek.displayName): "))
-        #expect(detail.contains("• \(VendorIdentifier.kiro.displayName): "))
         #expect(detail.contains("Stale"))
-        #expect(detail.contains("• \(VendorIdentifier.claude.displayName): "))
         #expect(!detail.contains(VendorIdentifier.openrouter.displayName))
         #expect(!detail.contains(VendorIdentifier.gemini.displayName))
 
         let spoken = try #require(SystemHealthPresentation.problemsSpoken(for: summary))
-        #expect(spoken.hasPrefix("Not readable: \(VendorIdentifier.deepseek.displayName), "))
-        #expect(spoken.contains("Stale: \(VendorIdentifier.claude.displayName), "))
+        #expect(spoken.hasPrefix("Not readable: \(VendorIdentifier.deepseek.displayName), \(rateLimited.headline)"))
+        #expect(spoken.contains("Stale: \(VendorIdentifier.claude.displayName), \(UnavailableReason.timedOut.headline)"))
         // The counts the footer prints are the lengths of the lists it names.
         #expect(SystemHealthPresentation.checkProblems(for: summary) == "2 not readable · 1 stale")
+    }
+
+    @Test("two accounts of one vendor are told apart by name")
+    func accountsAreNamed() throws {
+        func gemini(_ id: String, _ name: String) -> QuotaSnapshot {
+            var snapshot = self.snapshot(.gemini, .unavailable(.offline))
+            snapshot.antigravityAccount = AntigravityAccount(
+                id: id, badge: "AGY", sourceLabel: "AGY", fallbackName: name)
+            return snapshot
+        }
+        let summary = SystemHealthSummary.compute(from: [gemini("a", "Work"), gemini("b", "Home")])
+        #expect(summary.failedProviders.map(\.name).sorted()
+                == ["\(VendorIdentifier.gemini.displayName) · Home", "\(VendorIdentifier.gemini.displayName) · Work"])
+        // A name that is already the title is not repeated.
+        #expect(SystemHealthSummary.compute(from: [gemini("c", VendorIdentifier.gemini.displayName)])
+            .failedProviders.map(\.name) == [VendorIdentifier.gemini.displayName])
     }
 
     @Test("a check that read everything has no problems to name")
@@ -56,11 +75,10 @@ struct FooterProblemsAndEventsTests {
 
     // MARK: - Events seen
 
-    private func event(_ id: String, minute: Int) -> AIEvent {
-        AIEvent(id: id, kind: .usageRestored, vendorId: .claude, title: "Event \(id)", detail: nil,
-                occurredAt: now.addingTimeInterval(Double(minute) * 60),
-                observedAt: now.addingTimeInterval(Double(minute) * 60),
-                source: .quotaPoll, url: nil)
+    private func event(_ id: String, minute: Int, at observed: Date? = nil) -> AIEvent {
+        let occurred = now.addingTimeInterval(Double(minute) * 60)
+        return AIEvent(id: id, kind: .usageRestored, vendorId: .claude, title: "Event \(id)", detail: nil,
+                       occurredAt: occurred, observedAt: observed ?? occurred, source: .quotaPoll, url: nil)
     }
 
     private func suite() throws -> (UserDefaults, String) {
@@ -73,7 +91,7 @@ struct FooterProblemsAndEventsTests {
                    eventsLoader: { _, _, _, _, _ in events() }, preferences: defaults)
     }
 
-    @Test("opening the list clears the count, later events are new, and the mark survives a restart")
+    @Test("opening the list clears the count, later events are new, and the marks survive a restart")
     func unseenEvents() async throws {
         let (defaults, name) = try suite()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -85,23 +103,54 @@ struct FooterProblemsAndEventsTests {
 
         first.markEventsSeen()
         #expect(first.unseenEventCount == 0)
-        #expect(first.eventsSeenThrough == now.addingTimeInterval(120))
+        #expect(Set(first.seenEventIDs) == ["a", "b"])
 
         // An event recorded after the mark is new again, and only it.
         box.events = [event("c", minute: 5), event("a", minute: 1), event("b", minute: 2)]
         await first.reloadRecentEvents(now: now)
         #expect(first.unseenEventCount == 1)
 
-        // A new process reads the same mark from the preference suite.
+        // A new process reads the same marks from the preference suite.
         let second = store(defaults) { box.events }
         await second.reloadRecentEvents(now: now)
         #expect(second.unseenEventCount == 1)
         second.markEventsSeen()
         #expect(second.unseenEventCount == 0)
-        #expect(store(defaults) { [] }.eventsSeenThrough == now.addingTimeInterval(300))
+        #expect(Set(store(defaults) { [] }.seenEventIDs) == ["a", "b", "c"])
     }
 
-    @Test("nothing read means nothing to mark, and the mark never moves backwards")
+    @Test("a new event with an equal or earlier time than one already seen is still new")
+    func equalAndEarlierTimesStayNew() async throws {
+        let (defaults, name) = try suite()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let box = EventBox([event("a", minute: 5)])
+        let store = store(defaults) { box.events }
+        await store.reloadRecentEvents(now: now)
+        store.markEventsSeen()
+
+        // The history keeps whole seconds, an external poll stamps the time it started
+        // fetching, and a clock can move: all give a later event an equal or earlier time.
+        let same = event("same-second", minute: 5)
+        let earlier = event("slow-poll", minute: 3)
+        box.events = [same, earlier, event("a", minute: 5)]
+        await store.reloadRecentEvents(now: now)
+        #expect(Set(store.unseenEvents.map(\.id)) == ["same-second", "slow-poll"])
+    }
+
+    @Test("only events the Events tab would show by default are counted")
+    func windowMatchesTheList() async throws {
+        let (defaults, name) = try suite()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let eightDays = -8 * 24 * 60
+        let box = EventBox([event("old", minute: eightDays), event("recent", minute: -60)])
+        let store = store(defaults) { box.events }
+        await store.reloadRecentEvents(now: now)
+        #expect(store.unseenEvents.map(\.id) == ["recent"])
+        store.markEventsSeen()
+        #expect(store.seenEventIDs == ["recent"])
+    }
+
+    @Test("nothing counted means nothing to mark, and the stored ids stay bounded")
     func markNeverGuesses() async throws {
         let (defaults, name) = try suite()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -109,16 +158,14 @@ struct FooterProblemsAndEventsTests {
         let store = store(defaults) { box.events }
         await store.reloadRecentEvents(now: now)
         store.markEventsSeen()
-        #expect(store.eventsSeenThrough == nil)
-        #expect(defaults.object(forKey: QuotaStore.eventsSeenThroughKey) == nil)
+        #expect(store.seenEventIDs.isEmpty)
+        #expect(defaults.object(forKey: QuotaStore.seenEventIDsKey) == nil)
 
-        box.events = [event("a", minute: 9)]
+        box.events = (0..<(QuotaStore.seenEventIDsLimit + 50)).map { event("e\($0)", minute: -($0 % 600)) }
         await store.reloadRecentEvents(now: now)
         store.markEventsSeen()
-        box.events = [event("old", minute: 1)]
-        await store.reloadRecentEvents(now: now)
-        store.markEventsSeen()
-        #expect(store.eventsSeenThrough == now.addingTimeInterval(540))
+        #expect(store.seenEventIDs.count == QuotaStore.seenEventIDsLimit)
+        #expect(store.seenEventIDs.last == "e\(QuotaStore.seenEventIDsLimit + 49)")
     }
 }
 
