@@ -1037,6 +1037,62 @@ invented 0% or a made-up spend, and never pin a passed date to 100%. Do not drop
 promo credit is published, and do not fold it into the promo row: they describe
 different pools.
 
+**Do not fill that line from the Console without claude.ai's own link.** The
+owner (7 Dec 2026) wants the calendar kept as the even-use tick and the fill to
+be spend, measured by the connected Console's `subscription_api_credit`
+tranche. Three review rounds showed that a matching amount, matching dates, or
+any UUID found in the link-state payload could all pick up another
+organisation's grant. The payload field that names the linked Console
+organisation has not been observed. Until a live payload shows it, the line
+keeps its calendar meter and the Console's own grant line carries the measured
+figure (seankoji-com/frugalbar#270).
+
+**A signed-out claude.ai session is a line, not a gap.** After a relaunch with
+an ended session the billing page lands on sign-in and never publishes its
+query, so the API Credit line used to vanish without explanation. The session
+asks `/api/account` (`accountQuery`) and records `signedOut` only on claude.ai's
+own answer: a 401, or a 403 whose JSON error is an `authentication_error` or
+names `account_session_invalid`. A firewall page, a malformed body, another
+denial or a timeout changes nothing; `refreshQuery`'s account reads use the same
+rule. **Only FrugalBar's own account reads set the verdict.** They run one at a
+time (`pendingRead`, `CoalescedRead`), so the order they finish is the order
+they asked, and within one bracketed read the later answer decides. The page's
+own billing traffic never sets it. Do not reintroduce ordering across the two
+sources: wall-clock timestamps, `performance.timeOrigin` (WebKit recomputes it
+from the wall clock) and a per-document sequence were each tried and each could
+be reversed, by a slow message bridge, a clock step or a navigation. A decoded
+linked entitlement seen while signed out only asks the next poll to check at
+once. Account answers count even when the page switched billing query mid-read;
+only the billing half is discarded. The account is checked once a minute while
+signed out, so a sign-in in Settings clears the line, and every five minutes
+otherwise, so a session that ends during a long billing backoff still shows
+(`accountCheckDue`). When the billing read runs, its bracketed account reads are
+that check; a standalone `/api/account` request runs only when billing cannot
+(`standaloneAccountCheckDue`: no query, the five-minute throttle or a
+`Retry-After`), so the two never stack inside a row's four-second enrichment
+deadline. Each read takes exactly one step, chosen once
+(`ClaudeMonthlyCreditSessionState.nextStep`): a query that arrives while the
+standalone check runs waits for the next poll. A clock that stepped back allows a check. The check is also asked
+on every store load and refresh (`QuotaStore.claudeWebRecheck`,
+`recheckSignInIfDue`) for any verdict, the unknown one after a relaunch
+included, because the Claude quota poll may never reach this session (a locked
+vault, discovery failing); a hidden Claude is not asked. A sign-out, or a
+different account answering, forgets the cached credit and its verified
+account, and any sign-out inside one read does so even when a later read in
+the same bracket names the same account again (the verdict still follows the
+later answer); only a fresh verified billing read brings one back. The Wallet draws a
+claude.ai credit only while the session vouches for the exact identities it
+carries and the credit was accepted after the last sign-out, account change or
+reconnect (`ClaudeWebStatus.signedIn(identities:acceptedAfter:)`, compared with
+`ClaudeMonthlyCredit.observation`; `WalletPresentation.claudeWebVouches`). The
+identities alone are not enough: the same account signing back in carries the
+same identities as a copy cached before its sign-out. A read checks its connection (`isCurrent`) before any WebKit work and
+again after its account check, so a Disconnect, even one landing while the read
+was queued, stops it. The Wallet then draws "API
+Credit · Signed out" with the sign-in remedy, in place of any credit the session
+cached before the sign-out; the Console's own lines stay. FrugalBar cannot renew
+the session: WebKit holds the cookie, and this app never reads it.
+
 **One money rule, and it is `MoneyText.format`.** `.formatted(.currency(code:))`
 and `NumberFormatter` both consult the *process* locale, so the same USD figure
 read "$179.50" on one Mac and "USD 179.50" on another — and a money row printed

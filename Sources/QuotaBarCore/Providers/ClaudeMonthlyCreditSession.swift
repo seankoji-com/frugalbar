@@ -74,6 +74,16 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
     /// names. Read by Settings to say why the credit is drawn under no row.
     public var webIdentities: Set<String>? { isEnabled ? state.webIdentities : nil }
 
+    /// What the Wallet may draw from this session: "Signed out" when claude.ai
+    /// said no one is signed in, otherwise only a credit that carries the
+    /// identity this session currently vouches for (`ClaudeWebStatus`).
+    public var webStatus: ClaudeWebStatus {
+        guard isEnabled else { return .notTracked }
+        return state.signedOut == true
+            ? .signedOut
+            : .signedIn(identities: state.webIdentities, acceptedAfter: state.credibleAfter)
+    }
+
     private var sharedRead = CoalescedRead<ClaudeMonthlyCredit?>()
 
     /// Every Claude row asks for the credit in the same poll. A row that asks
@@ -82,10 +92,26 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
     /// observations (one the old account's, one the new) in one poll.
     public func read(now: Date) async -> ClaudeMonthlyCredit? {
         guard !TestHost.isActive, !Task.isCancelled, isEnabled else { return nil }
-        return await sharedRead.run { await self.performRead(now: now) }
+        // The connection this read was asked for. The shared read runs in a
+        // task queued after this check, so a Disconnect can land in between.
+        let generation = state.generation
+        return await sharedRead.run { await self.performRead(now: now, generation: generation) }
     }
 
-    private func performRead(now: Date) async -> ClaudeMonthlyCredit? {
+    /// Called on every popover load and refresh. Checks the sign-in through
+    /// the shared read when its cadence allows, whatever the verdict
+    /// (including the unknown one after a relaunch), so the line reflects the
+    /// session even when no Claude quota poll reaches this session (a locked
+    /// vault, discovery failing). A hidden Claude is not read at all.
+    public func recheckSignInIfDue(now: Date) {
+        guard !TestHost.isActive, isEnabled, !CredentialStore.hiddenProviders.contains(.claude),
+              state.accountCheckDue(now: now) else { return }
+        Task { _ = await read(now: now) }
+    }
+
+    private func performRead(now: Date, generation: UUID) async -> ClaudeMonthlyCredit? {
+        // Checked again where the work starts, before any WebKit request.
+        guard isEnabled, state.isCurrent(generation) else { return nil }
         _ = await readCredit(now: now)
         guard !Task.isCancelled else { return nil }
         return lastRead()
@@ -104,24 +130,35 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
     }
 
     private func readCredit(now: Date) async -> ClaudeMonthlyCredit? {
-        if let retryNotBefore = state.retryNotBefore, now < retryNotBefore { return state.credit }
-        // A credit the page fetched on its own carries no verified account;
-        // the next read verifies it rather than waiting out the five minutes.
-        if !state.verificationPending, let attemptedAt = state.attemptedAt,
-           now.timeIntervalSince(attemptedAt) < 300 { return state.credit }
-        guard pendingRead == nil else { return state.credit }
-        state.attemptedAt = now
-        guard let query = state.query else {
-            if webView.url == nil {
-                webView.load(URLRequest(url: URL(string: "https://claude.ai/settings/billing")!))
-            }
+        // One step per read, chosen once: a billing query that arrives while
+        // the account check runs waits for the next poll, so the two requests
+        // never stack inside one row's enrichment deadline.
+        let onClaudePage = !webView.isLoading && webView.url?.scheme == "https" && webView.url?.host == "claude.ai"
+        let query: String
+        switch state.nextStep(now: now, onClaudePage: onClaudePage, pageLoaded: webView.url != nil,
+                              readInFlight: pendingRead != nil) {
+        case .cached:
             return state.credit
+        case .loadPage:
+            // Loading is not a read: the next poll asks who is signed in.
+            webView.load(URLRequest(url: URL(string: "https://claude.ai/settings/billing")!))
+            return state.credit
+        case .accountCheck:
+            state.noteAccountCheck(at: now)
+            // Disconnected, reconnected or cancelled while it ran: nil.
+            guard await checkAccount() else { return nil }
+            return state.credit
+        case .billing(let billingQuery):
+            query = billingQuery
         }
+        state.attemptedAt = now
         guard webView.url?.scheme == "https", webView.url?.host == "claude.ai" else {
             state.credit?.refreshFailed = true
             return state.credit
         }
         let generation = state.generation
+        // The bracketed read asks the account too.
+        state.noteAccountCheck(at: now)
         let evaluation = ClaudeMonthlyCreditEvaluation()
         pendingRead = evaluation
         defer { if pendingRead === evaluation { pendingRead = nil } }
@@ -142,6 +179,53 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
         return state.credit
     }
 
+    /// False when the connection was disabled, replaced or the task cancelled
+    /// while the check ran; the caller then stops rather than read on.
+    private func checkAccount() async -> Bool {
+        let generation = state.generation
+        let evaluation = ClaudeMonthlyCreditEvaluation()
+        pendingRead = evaluation
+        defer { if pendingRead === evaluation { pendingRead = nil } }
+        let text = await evaluation.value { complete in
+            self.webView.callAsyncJavaScript(Self.accountQuery, arguments: [:], in: nil, in: .page) { result in
+                let text: String?
+                if case .success(let value) = result { text = value as? String }
+                else { text = nil }
+                Task { @MainActor in complete(text) }
+            }
+        }
+        guard !Task.isCancelled, isEnabled, state.generation == generation else { return false }
+        state.recordAccountCheck(text)
+        return true
+    }
+
+    /// The signed-in account alone, projected to its UUID; `{signedOut:true}`
+    /// only when claude.ai itself says the session is not authenticated: a
+    /// 401, or a 403 whose JSON error is an `authentication_error` or names
+    /// `account_session_invalid`. A firewall page, a malformed body, another
+    /// denial or a failed request is no answer.
+    private static let accountQuery = #"""
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    try {
+      const r = await fetch('/api/account', {credentials: 'same-origin', signal: controller.signal});
+      if (r.status === 401) return JSON.stringify({signedOut: true});
+      if (r.status === 403) {
+        let e = null;
+        try { const p = await r.json(); e = p && p.error; } catch (_) {}
+        const ended = !!e && (e.type === 'authentication_error'
+          || (!!e.details && e.details.error_code === 'account_session_invalid'));
+        return JSON.stringify(ended ? {signedOut: true} : {});
+      }
+      if (!r.ok) return JSON.stringify({});
+      const p = await r.json();
+      const a = (p && p.account) || p || {};
+      return JSON.stringify(typeof a.uuid === 'string' ? {uuid: a.uuid} : {});
+    } catch (_) {
+      return JSON.stringify({});
+    } finally { clearTimeout(timer); }
+    """#
+
     // One page evaluation reads the signed-in account, then billing, then the
     // account again. The credit is attributed to an account only when both
     // account reads agree, so a sign-in change during the read cannot pass
@@ -154,7 +238,15 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
     const who = async () => {
       try {
         const r = await fetch('/api/account', {credentials: 'same-origin', signal: controller.signal});
-        if (r.status === 401 || r.status === 403) return {signedOut: true};
+        if (r.status === 401) return {signedOut: true};
+        if (r.status === 403) {
+          // Only claude.ai's own "not authenticated" error is a sign-out.
+          let e = null;
+          try { const p = await r.json(); e = p && p.error; } catch (_) {}
+          const ended = !!e && (e.type === 'authentication_error'
+            || (!!e.details && e.details.error_code === 'account_session_invalid'));
+          return ended ? {signedOut: true} : null;
+        }
         if (!r.ok) return null;
         const p = await r.json();
         const a = (p && p.account) || p || {};
@@ -237,6 +329,121 @@ struct ClaudeMonthlyCreditSessionState {
     /// A credit arrived through the page's own fetch, with no account read
     /// around it; the next read verifies it without waiting out the throttle.
     private(set) var verificationPending = false
+    /// What claude.ai last told FrugalBar's own account reads: true when one
+    /// answered that no one is signed in, false when one named an account. Nil
+    /// until such a read answered; a read that got no answer leaves it as it
+    /// was, because silence is not a sign-out.
+    ///
+    /// Only FrugalBar's own reads (`accountQuery`, `refreshQuery`) set it. They
+    /// run one at a time (`pendingRead`), so the order they finish is the order
+    /// they asked, and nothing else needs ordering. The page's own billing
+    /// traffic never sets it: an earlier design ordered both sources by
+    /// timestamps and then by a page sequence, and every scheme could be
+    /// reversed (a slow message bridge, a wall-clock step, a navigation). A
+    /// billing answer only asks for a fresh account check (`observe`).
+    private(set) var signedOut: Bool?
+
+    /// When the last account check started. One cadence gates both checks:
+    /// at most once a minute, so a sign-in in Settings clears "Signed out" even
+    /// while billing reads are throttled or backing off (the account endpoint
+    /// is not the billing one). A clock that stepped back allows a check rather
+    /// than parking the cadence until it catches up.
+    private(set) var accountCheckedAt: Date?
+
+    func accountCheckAllowed(now: Date, interval: TimeInterval = 60) -> Bool {
+        guard let accountCheckedAt else { return true }
+        return now < accountCheckedAt || now.timeIntervalSince(accountCheckedAt) >= interval
+    }
+
+    /// An account check that runs ahead of the billing throttle and any
+    /// billing `Retry-After`, which apply to billing, not to the account
+    /// endpoint. Once a minute while signed out, so a sign-in clears the line;
+    /// every five minutes otherwise, so a session that ends during a long
+    /// billing backoff still turns into "Signed out".
+    func accountCheckDue(now: Date) -> Bool {
+        accountCheckAllowed(now: now, interval: signedOut == true ? 60 : 300)
+    }
+
+    /// Whether a billing read may run now: a query is known and neither the
+    /// vendor's Retry-After nor the five-minute throttle holds it back.
+    func billingReadAllowed(now: Date) -> Bool {
+        guard query != nil else { return false }
+        if let retryNotBefore, now < retryNotBefore { return false }
+        if !verificationPending, let attemptedAt, now.timeIntervalSince(attemptedAt) < 300 { return false }
+        return true
+    }
+
+    /// The standalone account check runs only when it is due and the billing
+    /// read cannot run; otherwise the billing read's own account reads are the
+    /// check, so the two never stack inside one row's enrichment deadline.
+    func standaloneAccountCheckDue(now: Date) -> Bool {
+        accountCheckDue(now: now) && !billingReadAllowed(now: now)
+    }
+
+    /// What one read does. Exactly one step per read.
+    enum ReadStep: Equatable {
+        /// Nothing to ask: return the credit already held.
+        case cached
+        /// The page has never loaded; loading is not a read.
+        case loadPage
+        /// Ask `/api/account` alone.
+        case accountCheck
+        /// The bracketed billing read, whose own account reads are the check.
+        case billing(String)
+    }
+
+    /// The sign-in is checked on its own cadence, ahead of the billing
+    /// throttle and any billing `Retry-After`: those govern billing, and behind
+    /// them a sign-out could go unseen for a day. When the billing read may run,
+    /// its bracket is the check. An ended session lands on claude.ai's sign-in
+    /// page, whose billing component never publishes a query; the standalone
+    /// check is then what says why the line is missing.
+    func nextStep(now: Date, onClaudePage: Bool, pageLoaded: Bool, readInFlight: Bool) -> ReadStep {
+        if readInFlight { return .cached }
+        if standaloneAccountCheckDue(now: now), onClaudePage { return .accountCheck }
+        if let query, billingReadAllowed(now: now) { return .billing(query) }
+        return query == nil && !pageLoaded ? .loadPage : .cached
+    }
+
+    mutating func noteAccountCheck(at now: Date) { accountCheckedAt = now }
+
+    /// True while `generation` is still this connection's.
+    func isCurrent(_ generation: UUID) -> Bool { self.generation == generation }
+
+    /// `accountQuery`'s answer when the page never published a billing query
+    /// (after a relaunch with an ended session it never does).
+    mutating func recordAccountCheck(_ text: String?) {
+        let read = text?.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+        recordSignIn(reads: [read])
+    }
+
+    /// `reads` in the order they were made; the last definitive one decides
+    /// the verdict. Any sign-out among them, or a different account signed
+    /// in, also forgets the credit and its verified account, even when a later
+    /// read in the same bracket names the same account again: the session that
+    /// produced the credit ended, and only a fresh verified billing read may
+    /// bring a credit back.
+    private mutating func recordSignIn(reads: [Any?]) {
+        let signedOutSeen = reads.contains { ($0 as? [String: Any])?["signedOut"] as? Bool == true }
+        if signedOutSeen || Self.contradicts(verifiedAccount, reads: reads) { forgetCredit() }
+        for read in reads.reversed() {
+            if (read as? [String: Any])?["signedOut"] as? Bool == true { signedOut = true; return }
+            if Self.account(read) != nil { signedOut = false; return }
+        }
+    }
+
+    private mutating func forgetCredit() {
+        credit = nil
+        verifiedAccount = nil
+        verificationPending = false
+        credibleAfter = observationCounter
+    }
+
+    /// Credits accepted at or before this observation belong to a session
+    /// that has since signed out, changed account or disconnected. A copy
+    /// cached in a snapshot keeps its identities, so the identities alone
+    /// cannot tell it from a fresh read of the same account; this can.
+    private(set) var credibleAfter = 0
 
     /// The identity of the credit on screen: its verified account paired with
     /// the organisation its billing query names. Nil unless both are known.
@@ -260,6 +467,8 @@ struct ClaudeMonthlyCreditSessionState {
         let counter = observationCounter
         self = Self()
         observationCounter = counter
+        // A reconnect is a new session: nothing accepted before it is current.
+        credibleAfter = counter
     }
 
     /// Opening an enabled connection is inspection, not reconnection.
@@ -278,14 +487,22 @@ struct ClaudeMonthlyCreditSessionState {
         if apply(text: text, now: now) {
             verifiedAccount = nil
             verificationPending = true
+            // A decoded linked entitlement while signed out suggests a new
+            // sign-in. It is not itself a verdict (it cannot be ordered against
+            // FrugalBar's own reads); it only lets the next poll ask at once.
+            if credit != nil, signedOut == true { accountCheckedAt = nil }
         }
     }
 
     /// FrugalBar's own read: `{before, after, billing}` from `refreshQuery`.
     mutating func completeRead(text: String?, query: String, generation: UUID, now: Date) {
-        guard self.generation == generation, self.query == query else { return }
+        guard self.generation == generation else { return }
         let envelope = text?.data(using: .utf8)
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        // The account answers are about the session, not the billing view, so
+        // they count even when the page has since switched billing query.
+        recordSignIn(reads: [envelope?["before"], envelope?["after"]])
+        guard self.query == query else { return }
         // A bare billing projection (no envelope) carries no account reads.
         let billing = envelope?["billing"] as? [String: Any] ?? (envelope?["before"] == nil ? envelope : nil)
         let billingText = envelope?["billing"] == nil && envelope?["before"] == nil
@@ -316,7 +533,8 @@ struct ClaudeMonthlyCreditSessionState {
         guard let verified else { return false }
         return reads.contains { read in
             if let object = read as? [String: Any], object["signedOut"] as? Bool == true { return true }
-            guard let uuid = (read as? [String: Any])?["uuid"] as? String else { return false }
+            // Only a well-formed account is an answer; a malformed one is none.
+            guard let uuid = account(read) else { return false }
             return uuid.lowercased() != verified.lowercased()
         }
     }
@@ -348,6 +566,23 @@ struct ClaudeMonthlyCreditSessionState {
             return false
         }
     }
+}
+
+/// What the Wallet may draw from the claude.ai billing session.
+public enum ClaudeWebStatus: Equatable, Sendable {
+    /// No session is connected (or tests that do not model one): draw what
+    /// the snapshots carry.
+    case notTracked
+    /// claude.ai said no one is signed in: draw "Signed out", never a credit.
+    case signedOut
+    /// Draw a credit only when it carries exactly these identities (the
+    /// account and organisation the session currently vouches for) and was
+    /// accepted after `acceptedAfter` (`ClaudeMonthlyCredit.observation`), the
+    /// last sign-out, account change or reconnect. Nil identities means it
+    /// vouches for none yet, so no credit is drawn. A copy cached in a
+    /// snapshot before a sign-out fails one test or the other, even when the
+    /// same account signs back in.
+    case signedIn(identities: Set<String>?, acceptedAfter: Int)
 }
 
 /// First completion wins, including cancellation and timeout. WebKit can call

@@ -41,7 +41,7 @@ await window.fetch(response(endpoint), { credentials: 'same-origin', frugalbarOw
 assert.equal(messages.length, 2);
 
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-const run = new AsyncFunction('fetch', 'query', 'AbortController', 'setTimeout', 'clearTimeout', refresh);
+const run = new AsyncFunction('fetch', 'query', 'AbortController', 'setTimeout', 'clearTimeout', 'window', refresh);
 let timer, cleared;
 const setTimer = (callback, milliseconds) => {
   assert.equal(milliseconds, 4000);
@@ -60,7 +60,7 @@ const stub = (billing = () => ({ ok: true, json: async () => payload }),
   options.push(opts);
   return url === '/api/account' ? who(calls.length) : billing();
 };
-const result = JSON.parse(await run(stub(), '/fixture', AbortController, setTimer, clearTimer));
+const result = JSON.parse(await run(stub(), '/fixture', AbortController, setTimer, clearTimer, window));
 assert.deepEqual(calls, ['/api/account', '/fixture', '/api/account']);
 assert.deepEqual(result.before, { uuid: accountUUID });
 assert.deepEqual(result.after, { uuid: accountUUID });
@@ -77,14 +77,59 @@ assert.equal(cleared, true);
 // HTTP failure never forwards an error body as entitlement data.
 calls.length = 0;
 const failure = JSON.parse(await run(stub(() => ({ ok: false, headers: { get: () => '600' } })),
-  '/fixture', AbortController, setTimer, clearTimer));
+  '/fixture', AbortController, setTimer, clearTimer, window));
 assert.deepEqual(failure.billing, { _retryAfter: '600' });
 // A signed-out session reports it, and a failed account read is null, never a guess.
 calls.length = 0;
 const signedOut = JSON.parse(await run(stub(undefined, n => n === 1
-  ? { ok: false, status: 401 } : { ok: false, status: 500 }), '/fixture', AbortController, setTimer, clearTimer));
+  ? { ok: false, status: 401 } : { ok: false, status: 500 }), '/fixture', AbortController, setTimer, clearTimer, window));
 assert.deepEqual(signedOut.before, { signedOut: true });
 assert.equal(signedOut.after, null);
+// A 403 is a sign-out only when claude.ai's own error says the session is not
+// authenticated. A firewall page, a malformed body labelled JSON, or an
+// unrelated denial is no answer.
+const forbidden = body => ({ ok: false, status: 403, headers: { get: () => 'application/json' },
+  json: async () => { if (body === undefined) throw new SyntaxError('malformed fixture'); return body; } });
+const sessionInvalid = { type: 'error', error: { type: 'permission_error', message: 'Invalid authorization',
+  details: { error_code: 'account_session_invalid' } } };
+const authError = { type: 'error', error: { type: 'authentication_error', message: 'fixture' } };
+const otherDenial = { type: 'error', error: { type: 'permission_error', message: 'fixture' } };
+for (const [answer, expected] of [
+  [forbidden(sessionInvalid), { signedOut: true }],
+  [forbidden(authError), { signedOut: true }],
+  [forbidden(otherDenial), null],
+  [forbidden(undefined), null],
+  [{ ok: false, status: 403, headers: { get: () => 'text/html' }, json: async () => { throw new SyntaxError('html'); } }, null],
+]) {
+  calls.length = 0;
+  const bracket = JSON.parse(await run(stub(undefined, () => answer), '/fixture', AbortController, setTimer, clearTimer, window));
+  assert.deepEqual(bracket.before, expected);
+}
+
+// The account check run when the page never published a billing query.
+const accountSource = source.match(/private static let accountQuery = #"""([\s\S]*?)"""#/)[1];
+const check = new AsyncFunction('fetch', 'AbortController', 'setTimeout', 'clearTimeout', 'window', accountSource);
+const checkWith = async answer => {
+  const seen = [];
+  cleared = false;
+  const text = await check(async (url, opts) => { seen.push([url, opts]); return answer(); },
+    AbortController, setTimer, clearTimer, window);
+  assert.deepEqual(seen.map(([url]) => url), ['/api/account']);
+  assert.equal(seen[0][1].credentials, 'same-origin');
+  assert.equal(cleared, true);
+  return JSON.parse(text);
+};
+assert.deepEqual(await checkWith(() => ({ ok: false, status: 401, headers: { get: () => '' } })), { signedOut: true });
+assert.deepEqual(await checkWith(() => forbidden(sessionInvalid)), { signedOut: true });
+assert.deepEqual(await checkWith(() => forbidden(authError)), { signedOut: true });
+assert.deepEqual(await checkWith(() => forbidden(otherDenial)), {});
+assert.deepEqual(await checkWith(() => forbidden(undefined)), {});
+assert.deepEqual(await checkWith(() => ({ ok: false, status: 500, headers: { get: () => '' } })), {});
+assert.deepEqual(await checkWith(() => { throw new Error('offline fixture'); }), {});
+const named = await checkWith(() => ({ ok: true, status: 200, json: async () => ({ account }) }));
+// The account crosses as its UUID only.
+assert.deepEqual(named, { uuid: accountUUID });
+
 // Timer cleanup also runs when fetching or reading the billing body throws,
 // and the failure is reported as a failed read rather than thrown.
 for (const billing of [
@@ -93,7 +138,7 @@ for (const billing of [
 ]) {
   cleared = false;
   calls.length = 0;
-  const thrown = JSON.parse(await run(stub(billing), '/fixture', AbortController, setTimer, clearTimer));
+  const thrown = JSON.parse(await run(stub(billing), '/fixture', AbortController, setTimer, clearTimer, window));
   assert.deepEqual(thrown.billing, { _failed: true });
   assert.equal(cleared, true);
 }

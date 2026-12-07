@@ -68,7 +68,7 @@ struct WalletPresentation: Equatable, Sendable {
          googleGrant: GoogleDeveloperGrant? = nil, googleFailure: GoogleDeveloperGrant.Failure? = nil,
          googleIsReading: Bool = false, console: ClaudeConsoleCredit? = nil,
          consoleOrganization: ClaudeConsoleOrganization? = nil,
-         consoleFailure: ClaudeConsoleFailure? = nil) {
+         consoleFailure: ClaudeConsoleFailure? = nil, claudeWeb: ClaudeWebStatus = .notTracked) {
         var rows: [Row] = []
         var geminiCreditAccounts: Set<String> = []
         for snapshot in snapshots where snapshot.category != .developerLimits {
@@ -185,7 +185,11 @@ struct WalletPresentation: Equatable, Sendable {
                     spoken: "\(titled(provider)) API credit, \(status.label). \(status.detail)",
                     compactTitleAccount: account))
             }
-            if let credit = p.monthlyCredit {
+            // The session must still vouch for the account and organisation
+            // the credit came from. A confirmed sign-out draws the signed-out
+            // line below instead, and a copy cached before a sign-out or an
+            // account change no longer matches and is not drawn.
+            if Self.claudeWebVouches(claudeWeb, for: snapshot.monthlyAPICredit), let credit = p.monthlyCredit {
                 rows.append(Row(
                     id: snapshot.id + "#console", vendor: snapshot.vendorId,
                     title: credit.title,
@@ -256,6 +260,12 @@ struct WalletPresentation: Equatable, Sendable {
         if let googleAccount {
             rows.append(Self.googleRow(account: googleAccount, grant: googleGrant, failure: googleFailure,
                                        isReading: googleIsReading, now: now))
+        }
+        if claudeWeb == .signedOut {
+            let remedy = "Sign in to claude.ai again in Settings → Claude monthly API credit."
+            rows.append(Row(id: "claude.monthly-credit.signed-out", vendor: .claude, title: "API Credit",
+                            detail: remedy, figure: "Signed out", tone: .unknown,
+                            spoken: "Claude API credit: signed out of claude.ai. \(remedy)"))
         }
         if let console {
             rows += Self.consoleRows(console, failure: consoleFailure, now: now)
@@ -334,6 +344,19 @@ struct WalletPresentation: Equatable, Sendable {
         guard let decimal = amount.firstIndex(of: "."),
               amount[amount.index(after: decimal)...].allSatisfy({ $0 == "0" }) else { return amount }
         return amount[..<decimal]
+    }
+
+    /// Whether the claude.ai session vouches for this credit: always when no
+    /// session is tracked, never while signed out, and otherwise only when the
+    /// credit carries exactly the identities the session vouches for now.
+    static func claudeWebVouches(_ status: ClaudeWebStatus, for credit: ClaudeMonthlyCredit?) -> Bool {
+        switch status {
+        case .notTracked: return true
+        case .signedOut: return false
+        case .signedIn(let identities, let acceptedAfter):
+            guard let identities, let credit, let carried = credit.webIdentities else { return false }
+            return carried == identities && credit.observation > acceptedAfter
+        }
     }
 
     private static func consoleBalanceTitle(_ organization: ClaudeConsoleOrganization) -> String {
