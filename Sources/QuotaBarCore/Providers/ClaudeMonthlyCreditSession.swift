@@ -533,7 +533,8 @@ struct ClaudeMonthlyCreditSessionState {
         guard let verified else { return false }
         return reads.contains { read in
             if let object = read as? [String: Any], object["signedOut"] as? Bool == true { return true }
-            guard let uuid = (read as? [String: Any])?["uuid"] as? String else { return false }
+            // Only a well-formed account is an answer; a malformed one is none.
+            guard let uuid = account(read) else { return false }
             return uuid.lowercased() != verified.lowercased()
         }
     }

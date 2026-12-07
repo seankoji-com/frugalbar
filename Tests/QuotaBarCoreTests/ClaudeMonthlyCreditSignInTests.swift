@@ -43,6 +43,18 @@ struct ClaudeMonthlyCreditSignInTests {
         var fresh = ClaudeMonthlyCreditSessionState()
         fresh.recordAccountCheck(nil)
         #expect(fresh.signedOut == nil)
+
+        // Nor does it end a verified credit's session.
+        var verified = ClaudeMonthlyCreditSessionState()
+        verified.observe(text: linked, query: query, retryAfter: nil, now: at(0))
+        verified.completeRead(text: #"{"before":\#(named),"after":\#(named),"billing":\#(linked)}"#,
+                              query: query, generation: verified.generation, now: at(1))
+        let cutoff = verified.credibleAfter
+        for text in [nil, "{}", "null", "not json", #"{"uuid":"not-a-uuid"}"#, #"{"uuid":42}"#] {
+            verified.recordAccountCheck(text)
+            #expect(verified.credit != nil && verified.webIdentities != nil)
+            #expect(verified.credibleAfter == cutoff)
+        }
     }
 
     @Test("The page's own billing traffic never sets the verdict; a linked answer asks for a check")
