@@ -1436,21 +1436,52 @@ struct CommandCodeQuotaProviderTests {
         #expect(snap.badgeText == "Exhausted")
     }
 
-    @Test("the vendor's own 'limited' signal reads as critical, never as a healthy window")
-    func limitedIsCritical() throws {
-        // Without the flag, 25% used is calm; the flag alone must carry it to
-        // critical because a request right now would be declined.
-        #expect(try snapshot(Self.body()).status == .measured(.none))
-        #expect(try snapshot(Self.body(limited: "true")).status == .measured(.critical))
-        #expect(try snapshot(Self.body(limited: "true")).badgeText == "Blocked")
+    /// Regression: 7 Dec 2026, "Blocked" on every Command Code window while the
+    /// router served ~570 requests in three hours with no failure. The `cmd` CLI
+    /// reads `windowLimits.limited` only to decide whether to draw its window
+    /// meters (command-code 1.95.0); it is not a block verdict. Reading it as
+    /// "a request would be declined now" made a usable account Blocked.
+    @Test("'limited' is a meter-display flag: with calm windows it changes nothing")
+    func limitedIsNotABlock() throws {
+        let plain = try snapshot(Self.body())
+        let limited = try snapshot(Self.body(limited: "true"))
+
+        #expect(limited.status == .measured(.none))
+        #expect(limited.badgeText == "75% left")
+        #expect(!limited.isAccountBlocked)
+        #expect(limited.accountBlockDatedByBarLabel == nil)
+        #expect(limited.status == plain.status)
+        #expect(limited.badgeText == plain.badgeText)
+        #expect(limited.row1?.primaryFraction == plain.row1?.primaryFraction)
+        #expect(limited.row2?.primaryFraction == plain.row2?.primaryFraction)
+        #expect(limited.row3?.primaryFraction == plain.row3?.primaryFraction)
+        #expect(limited.bars.allSatisfy { !$0.isBlocked })
     }
 
-    @Test("a blocked signal is preserved without any usage or credit rows")
-    func limitedWithoutRows() throws {
-        let snap = try snapshot(#"{"windowLimits":{"limited":true}}"#)
+    @Test("a window that is really at its cap still reads as spent, with or without 'limited'")
+    func spentWindowStaysSpent() throws {
+        for flag in ["false", "true"] {
+            let snap = try snapshot(Self.body(weeklyUsed: "20", weeklyCap: "20", limited: flag))
+            #expect(snap.row2?.primaryFraction == 1.0)
+            #expect(snap.status == .measured(.critical))
+            #expect(snap.badgeText == "Exhausted")
+            #expect(!snap.isAccountBlocked)
+        }
+    }
 
-        #expect(snap.status == .measured(.critical))
-        #expect(snap.badgeText == "Blocked")
+    @Test("'limited' alone, with no usage or credit rows, is not a reading")
+    func limitedWithoutRows() throws {
+        // The flag says the plan has window caps, not what is spent: with no
+        // figure behind it there is nothing to draw, and it must not render as
+        // a healthy provider either.
+        let response = try #require(
+            CommandCodeQuotaProvider.decode(
+                CommandCodeQuotaProvider.CreditsResponse.self,
+                from: Data(#"{"windowLimits":{"limited":true}}"#.utf8)))
+        let snap = CommandCodeQuotaProvider.snapshot(
+            from: response, provider: CommandCodeQuotaProvider(), now: Self.now)
+
+        #expect(snap.status == .unavailable(.badResponse))
         #expect(snap.row1 == nil && snap.row2 == nil && snap.row3 == nil)
     }
 
@@ -1701,45 +1732,36 @@ struct CommandCodeQuotaProviderTests {
         }
     }
 
-    @Test("a block on a spent credit pool is dated by its published cycle reset")
-    func datedBlockUsesCreditCycle() async throws {
+    @Test("a spent credit pool is a measured MO bar with its cycle reset, never an account block")
+    func spentCreditPoolIsMeasuredNotBlocked() async throws {
+        // GOAT with 0.0506 of its $70 left, the figure observed live. The pool
+        // is spent and the bar says so with the published cycle end; `limited`
+        // adds nothing and the account is not "Blocked".
         try await withCommandCode(
             creditsBody: Self.body(limited: "true", planId: "individual-goat", monthly: "0.0506"),
             subscriptions: .init(status: 200, body: Self.subscriptions("individual-goat"))
         ) {
             let snap = try await CommandCodeQuotaProvider(apiKey: "user_ok").fetchSnapshot()
-            #expect(snap.badgeText == QuotaSnapshot.accountBlockedBadge)
-            #expect(snap.accountBlockDatedByBarLabel == "MO")
-            #expect(snap.row3?.resetsAt == ISO8601DateFormatter().date(from: "2099-12-04T23:22:43Z"))
+            #expect(!snap.isAccountBlocked)
+            #expect(snap.accountBlockDatedByBarLabel == nil)
+            let month = try #require(snap.row3)
+            #expect(try #require(month.primaryFraction) >= QuotaSnapshot.exhaustionThreshold)
+            #expect(!month.isBlocked)
+            #expect(month.resetsAt == ISO8601DateFormatter().date(from: "2099-12-04T23:22:43Z"))
         }
     }
 
-    @Test("a block the credit pool does not explain keeps its return unpublished")
-    func undatedBlockLeavesNoReturn() async throws {
-        // Credits half spent: the block is not the credit pool's exhaustion,
-        // so the cycle end is not when the block lifts and is never named as it.
+    @Test("a live-shaped payload with 'limited' true and credits to spare is healthy end to end")
+    func limitedWithCreditsToSpareIsHealthyEndToEnd() async throws {
         try await withCommandCode(
             creditsBody: Self.body(limited: "true", planId: "individual-goat", monthly: "35"),
             subscriptions: .init(status: 200, body: Self.subscriptions("individual-goat"))
         ) {
             let snap = try await CommandCodeQuotaProvider(apiKey: "user_ok").fetchSnapshot()
-            #expect(snap.badgeText == QuotaSnapshot.accountBlockedBadge)
-            #expect(snap.accountBlockDatedByBarLabel == nil)
-            // The reading still carries the cycle; only the block's end is unstated.
+            #expect(snap.status == .measured(.none))
+            #expect(!snap.isAccountBlocked)
+            #expect(snap.bars.allSatisfy { !$0.isBlocked })
             #expect(snap.row3?.resetsAt != nil)
-        }
-    }
-
-    @Test("a block with no published cycle has no date to name")
-    func datedBlockNeedsACycle() async throws {
-        // No subscriptions read means no billing period, so no cycle end.
-        try await withCommandCode(
-            creditsBody: Self.body(limited: "true", planId: "individual-goat", monthly: "0.0506")
-        ) {
-            let snap = try await CommandCodeQuotaProvider(apiKey: "user_ok").fetchSnapshot()
-            #expect(snap.badgeText == QuotaSnapshot.accountBlockedBadge)
-            #expect(snap.accountBlockDatedByBarLabel == nil)
-            #expect(snap.row3?.resetsAt == nil)
         }
     }
 

@@ -671,10 +671,9 @@ public struct QuotaSnapshot: Sendable, Identifiable, Equatable {
     /// to change.
     public var staleReading: StaleReading? = nil
     /// The bar whose exhaustion raised the account block, when the provider
-    /// dated the block by that pool's own reset — Command Code's `limited` is
-    /// its monthly credit pool running out ("your request budget refreshes at
-    /// the start of every billing cycle"), so its "MO" row's cycle end is when
-    /// the account can work again.
+    /// dated the block by that pool's own reset, so that bar's reset is when
+    /// the account can work again. No provider sets it today: Command Code did,
+    /// from its `limited` flag, which is a meter-display flag and not a block.
     ///
     /// Naming the *bar* rather than just "dated" is what stops a sibling
     /// window's reset being read as the block's end: only this label qualifies
@@ -723,7 +722,8 @@ public struct QuotaSnapshot: Sendable, Identifiable, Equatable {
     }
 
     /// The vendor blocked the whole account, on its badge rather than on a
-    /// window (Command Code's `limited`, OpenCode Go's rate-limited signal).
+    /// window (OpenCode Go's rate-limited signal). Command Code's `limited` is
+    /// not one: the CLI reads it only to draw its window meters.
     /// Its windows may still read well under 100%; the account is unusable
     /// all the same. Every surface that says "blocked" reads this, so the
     /// popover, the group subtitle and the inspector cannot disagree.
@@ -732,7 +732,7 @@ public struct QuotaSnapshot: Sendable, Identifiable, Equatable {
 
     /// Whether `bar`'s published reset is the account block's own end. Two
     /// ways it can be: the provider named this bar as the pool whose
-    /// exhaustion raised the block (Command Code, `accountBlockDatedByBarLabel`),
+    /// exhaustion raised the block (`accountBlockDatedByBarLabel`),
     /// or the vendor blocked this very window and still published when it
     /// frees (OpenCode Go marks the monthly window `rate-limited`).
     ///

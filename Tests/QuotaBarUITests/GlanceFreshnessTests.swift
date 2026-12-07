@@ -92,8 +92,9 @@ struct GlanceFreshnessTests {
 
     @Test("a block the vendor dated shows its pool's reset, and every surface agrees")
     func datedAccountBlockKeepsItsReset() throws {
-        // Command Code's shape: the credit gauge is spent and publishes its
-        // billing-cycle end, and `limited` is set by that pool running out. The
+        // A provider that dates its block by a pool: the credit gauge is spent
+        // and publishes its billing-cycle end. (No provider sets this today;
+        // Command Code did from its `limited` flag, which is not a block.) The
         // rolling windows also publish resets here, sooner than the block's, and
         // those must never reach the cell, the return or the inspector.
         var limited = Fixtures.snapshot("commandcode", .commandcode, "Command Code", [

@@ -47,6 +47,21 @@ the menu bar icon.
 decoding, and treat a decode failure as `.badResponse`. A 404 that renders as a
 full green bar is the specific bug this codebase shipped once already.
 
+**A display flag is not a block: Command Code's `windowLimits.limited`.** The
+`cmd` CLI (command-code 1.95.0) reads that flag in exactly one place, to decide
+whether to *draw* its 5-hour and weekly meters (`S?.limited && <Usage limits>`),
+and learns a request was declined from the request's own error. Command Code's
+docs say the windows cap only the plan's included monthly credits, with
+purchased credits and free models skipping them, and neither they nor the CLI
+call `limited` a block. Reading it as "a request would be declined right now"
+drew "Blocked" on all three windows on 7 Dec 2026 while the router saw Command
+Code answer ~570 requests in three hours with no failure. (The live payload
+was not read, so that `limited` was true on that account is inferred, not
+observed.) The provider now reads only measured figures: a window's
+`used >= cap` and the credit pool against its published allowance. Do not
+rebuild a block verdict from `limited`, and do not adopt a vendor flag as a
+verdict from its name; find where the vendor's own client reads it first.
+
 **One credential's failure is not another's verdict, and a vendor's `Retry-After`
 is an instruction.** Claude and Codex each read two independent credentials: the
 CLI Proxy's account token and this Mac's own (Claude Code / `~/.codex`) token.
@@ -737,8 +752,8 @@ its own inspector.
   one a day later. A long window under 20% left vetoes a pick; a 5H window sets
   no floor and only gates when spent or blocked.
 - A pool is one `QuotaSnapshot`. It is spent when a plan window is spent or
-  blocked, or the vendor blocked the account on its badge (Command Code's
-  `limited`). A spent pool's badge uses the latest reset among its spent
+  blocked, or the vendor blocked the account on its badge (OpenCode Go's
+  `rate-limited`). A spent pool's badge uses the latest reset among its spent
   windows if they all publish one. A group window turns red only if every
   pool reports that window spent. Its countdown uses the earliest published
   reset for that window.
@@ -847,11 +862,9 @@ is "not published" and the grid's cells show the block with no countdown. A
 block the vendor dates is the exception (`QuotaSnapshot.accountBlockResetIsTheBlocksEnd`,
 read through `accountBlockEnd` / `accountBlockHasPublishedReturn`), and it is
 dated per bar, never for the whole account: `accountBlockDatedByBarLabel` names
-the bar whose exhaustion raised the block — Command Code's `limited` is its
-monthly credit pool running out, and the vendor documents that "your request
-budget refreshes at the start of every billing cycle", so that row's published
-cycle end is the block's end — or the vendor blocked the window itself and
-still published when it frees, which is OpenCode Go's `rate-limited` month
+the bar whose exhaustion raised the block (no provider sets it today; see
+*A display flag is not a block* in Invariants) — or the vendor blocked the window itself
+and still published when it frees, which is OpenCode Go's `rate-limited` month
 beside its percentage. Only those bars keep a reset and a countdown; every
 other window the badge merely blocked stays without one, so a sibling that
 resets in an hour is never read as an unblock date by the grid, Back soon

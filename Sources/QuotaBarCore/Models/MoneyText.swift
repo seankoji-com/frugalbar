@@ -24,13 +24,18 @@ public enum MoneyText {
     /// is a different fact from a positive balance.
     public static func format(_ amount: Decimal, code: String) -> String {
         let raw = NSDecimalNumber(decimal: amount).doubleValue
-        let sign = raw < 0 ? "-" : ""
-        let value = abs(raw)
         let digits = minorUnitDigits(code)
+        let value = abs(raw)
+        let magnitude = String(format: "%.\(digits)f", value)
+        // The sign belongs to what is printed: -0.004 prints "$0.00", not
+        // "-$0.00", which would claim a negative balance the digits do not
+        // show. Decided from the printed digits, so a rounding tie agrees too.
+        let printsNonZero = magnitude.contains { $0 != "0" && $0 != "." }
+        let sign = raw < 0 && printsNonZero ? "-" : ""
         switch code.uppercased() {
-        case "AUD": return sign + String(format: "A$%.\(digits)f", value)
-        case "USD": return sign + String(format: "$%.\(digits)f", value)
-        default:    return sign + String(format: "%.\(digits)f %@", value, code)
+        case "AUD": return sign + "A$" + magnitude
+        case "USD": return sign + "$" + magnitude
+        default:    return sign + magnitude + " " + code
         }
     }
 
