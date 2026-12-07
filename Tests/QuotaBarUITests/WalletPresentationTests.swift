@@ -336,7 +336,37 @@ struct WalletPresentationTests {
         #expect(deepSeek.tone == .negative)
         let openRouter = try #require(rows.first { $0.id == "openrouter#balance" })
         #expect(openRouter.figure == "$0.00" && openRouter.figureRole == "left")
-        #expect(openRouter.tone == .normal)
+        // An empty balance is drawn in the same error red as an overdrawn one (owner, 7 Dec 2026).
+        #expect(openRouter.tone == .exhausted)
+    }
+
+    @Test("a published zero credit count on the plan's credit line is red too")
+    func zeroSubscriptionCreditsAreRed() throws {
+        var snapshot = try #require(F.batchWithWallet.first { $0.vendorId == .openai })
+        // No saved grant, so the plan's credit line is the plain fallback row.
+        snapshot.apiCredits = [APICreditEntry(
+            id: "openai.api-credits", vendorId: .openai, label: "Usage credits",
+            metric: .credits(remaining: 0, unitName: "credits"))]
+        let rows = WalletPresentation(snapshots: [snapshot], now: now).rows
+        let bonus = try #require(rows.first { $0.figure?.hasPrefix("0 credits") == true })
+        #expect(bonus.tone == .exhausted)
+    }
+
+    @Test("only a zero balance is red: money left stays normal, and a zero spend total is not a balance")
+    func zeroBalanceToneIsRedOnlyForBalances() {
+        func money(_ balance: Decimal) -> MetricType {
+            .currency(balance: balance, limit: nil, spent: nil, currencyCode: "USD")
+        }
+        #expect(WalletPresentation.balanceTone(money(0), basis: .accountCredit) == .exhausted)
+        #expect(WalletPresentation.balanceTone(money(0), basis: nil) == .exhausted)
+        #expect(WalletPresentation.balanceTone(money(Decimal(string: "-0.01")!), basis: .accountCredit) == .negative)
+        #expect(WalletPresentation.balanceTone(money(Decimal(string: "0.01")!), basis: .accountCredit) == .normal)
+        // Zero spent is a fact about spending, not an empty account.
+        #expect(WalletPresentation.balanceTone(money(0), basis: .lifetimeSpend) == .normal)
+        #expect(WalletPresentation.balanceTone(.credits(remaining: 0, unitName: "credits"), basis: nil) == .exhausted)
+        #expect(WalletPresentation.balanceTone(.credits(remaining: 60_085, unitName: "credits"), basis: nil) == .normal)
+        // No figure published is not zero.
+        #expect(WalletPresentation.balanceTone(.credits(remaining: nil, unitName: "credits"), basis: nil) == .normal)
     }
 
     @Test("Refuseless's prepaid balance is a Wallet line with a trend, never a Subscriptions row or a gauge")

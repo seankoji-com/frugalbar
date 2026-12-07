@@ -88,11 +88,33 @@ struct StrataUsageReportTests {
         #expect(partial.buckets[1].offloadedTokens == nil)
         #expect(partial.tokenTotals == nil)
 
+        // The legend still has a share: it is taken over the counted intervals only, and
+        // the uncounted one is reported, never added as zero.
+        let counted = try #require(partial.countedTokenTotals)
+        #expect(counted.local == 100)
+        #expect(counted.offloaded == 30)
+        #expect(counted.skippedIntervals == 1)
+        // With nothing left out the counted totals are the strict ones.
+        let whole = try #require(decoded.countedTokenTotals)
+        #expect(whole.local == 100 && whole.offloaded == 30 && whole.skippedIntervals == 0)
+        // Intervals with no requests carry nothing to count, so they are not skipped.
+        // Only uncounted intervals: nothing to share, so both sides are 0 of 0 and the
+        // legend draws a dash. They are reported as left out, not summed as zero tokens.
+        let none = try #require(decode("", chart: chart(uncounted, uncounted))?.chart?.countedTokenTotals)
+        #expect(none.local == 0 && none.offloaded == 0 && none.skippedIntervals == 2)
+
         let older = split.replacingOccurrences(of: #""localTokens":100,"#, with: "")
         // A bucket from before the split is unknown: not all-offloaded, and not all-local.
         let legacy = try #require(decode("", chart: chart(older))?.chart)
         #expect(legacy.buckets[0].offloadedTokens == nil)
         #expect(legacy.tokenTotals == nil)
+        // An interval with requests and no split is left out, never read as all-local or all-offloaded.
+        let legacyCounted = try #require(legacy.countedTokenTotals)
+        #expect(legacyCounted.local == 0 && legacyCounted.offloaded == 0 && legacyCounted.skippedIntervals == 1)
+        // An export from before the split publishes none anywhere: nothing to count.
+        let before = #"{"requests":0,"tokens":0,"inputTokens":null,"cachedInputTokens":null}"#
+        let beforeChart = #"{"end":"2026-12-02T11:00:00Z","buckets":["# + Array(repeating: before, count: 24).joined(separator: ",") + "]}"
+        #expect(try #require(decode("", chart: beforeChart)?.chart).countedTokenTotals == nil)
 
         func rejected(_ from: String, _ to: String) -> Bool {
             decode("", chart: chart(split.replacingOccurrences(of: from, with: to))) == nil

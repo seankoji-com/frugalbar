@@ -12,7 +12,8 @@ import QuotaBarCore
 public struct BalanceSparklinePresentation: Equatable, Sendable {
 
     /// A normalised point. `x` and `y` are both 0…1; `y` is 1 at the highest
-    /// recorded figure and 0 at the lowest.
+    /// recorded figure and 0 at zero, so a balance of zero (or below) is the
+    /// bottom of the chart.
     public struct Point: Equatable, Sendable {
         public let x: Double
         public let y: Double
@@ -27,12 +28,15 @@ public struct BalanceSparklinePresentation: Equatable, Sendable {
     /// ends with real numbers rather than the normalised positions.
     public let minValue: Decimal
     public let maxValue: Decimal
+    /// The figure at the top of the chart: the highest recorded figure, or zero when
+    /// nothing was above it. The bottom is always zero.
+    public let ceilingValue: Decimal
     /// The change between the first and last recorded figure, signed.
     public let change: Decimal
     /// How many readings the series holds.
     public let sampleCount: Int
-    /// True when every recorded figure is identical, so the line is flat. The
-    /// view draws it centred rather than pinned to an edge.
+    /// True when every recorded figure is identical, so the line is flat. It sits at
+    /// its own height above zero, or on the floor when the figure is zero or below.
     public let isFlat: Bool
     /// When the oldest and newest readings were recorded: a fall over two
     /// days and one over twelve draw the same normalised line, so the span
@@ -72,20 +76,18 @@ public struct BalanceSparklinePresentation: Equatable, Sendable {
         let range = maxValue - minValue
         let isFlat = range == 0
 
+        // Zero is the floor of every balance chart (owner, 7 Dec 2026): an empty
+        // balance sits on the bottom edge, never in the middle, so a flat line at
+        // $0.00 reads as empty. The top is the series' own highest figure. A
+        // balance can be overdrawn; it is drawn on the floor and the exact signed
+        // figure is printed beside it.
+        let ceiling = Swift.max(maxValue, 0)
+        let top = NSDecimalNumber(decimal: ceiling).doubleValue
+
         let normalised: [Point] = ordered.map { point in
             let x = span > 0 ? (point.measuredAt.timeIntervalSince1970 - firstTime) / span : 0
-            let y: Double
-            if isFlat {
-                // A flat series has no top or bottom to sit at. Centred, the
-                // line reads as "unchanged"; pinned to 0 it would read as a
-                // reserve that emptied.
-                y = 0.5
-            } else {
-                let value = NSDecimalNumber(decimal: point.value).doubleValue
-                let low = NSDecimalNumber(decimal: minValue).doubleValue
-                let high = NSDecimalNumber(decimal: maxValue).doubleValue
-                y = (value - low) / (high - low)
-            }
+            let value = NSDecimalNumber(decimal: point.value).doubleValue
+            let y = top > 0 ? Swift.min(1, Swift.max(0, value / top)) : 0
             return Point(x: x, y: y)
         }
 
@@ -94,6 +96,7 @@ public struct BalanceSparklinePresentation: Equatable, Sendable {
             latestValue: ordered.last!.value,
             minValue: minValue,
             maxValue: maxValue,
+            ceilingValue: ceiling,
             change: ordered.last!.value - ordered.first!.value,
             sampleCount: ordered.count,
             isFlat: isFlat
@@ -137,18 +140,25 @@ public struct BalanceSparklinePresentation: Equatable, Sendable {
         }
     }
 
+    /// A balance that went below zero is drawn on the floor, so the line cannot
+    /// show how far under it went. The words do: "-$5.00 low point, drawn at zero".
+    public func belowZeroNote(in unit: BalanceSeries.Unit) -> String? {
+        minValue < 0 ? "low point \(unit.format(minValue)), drawn at zero" : nil
+    }
+
     public func caption(in unit: BalanceSeries.Unit) -> String {
         let latest = unit.format(latestValue)
+        let below = belowZeroNote(in: unit).map { " · " + $0 } ?? ""
         guard !isFlat else {
-            return "Unchanged at \(latest) across \(sampleCount) readings"
+            return "Unchanged at \(latest) across \(sampleCount) readings\(below)"
         }
         switch Trend.of(change: change) {
         case .rose:
-            return "\(latest) · ▲ \(unit.format(change)) across \(sampleCount) readings"
+            return "\(latest) · ▲ \(unit.format(change)) across \(sampleCount) readings\(below)"
         case .fell:
-            return "\(latest) · ▼ \(unit.format(-change)) across \(sampleCount) readings"
+            return "\(latest) · ▼ \(unit.format(-change)) across \(sampleCount) readings\(below)"
         case .returned:
-            return "\(latest) · no net change across \(sampleCount) readings"
+            return "\(latest) · no net change across \(sampleCount) readings\(below)"
         }
     }
 }

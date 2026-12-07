@@ -46,6 +46,32 @@ struct QwenStackedAreaChartTests {
         #expect(QwenStackedAreaChart.canSplit(try chart(split, uncounted), metric: .tokens))
     }
 
+    @Test func aFullyCountedChartHasUnmarkedSharesAndNoTooltip() throws {
+        let legend = QwenStackedAreaChart.legend(try chart(split, split), metric: .tokens)
+        #expect(legend.qwenShare == "77%" && legend.offloadShare == "23%")  // 200 of 260 tokens
+        #expect(legend.help == nil)
+        #expect(legend.spoken == "Over six hours, 260 tokens: Qwen4 77%, DSF 23%. ")
+    }
+
+    @Test func intervalsWithUncountedTokensAreMarkedAndSaidNotAsASixHourTotal() throws {
+        let uncounted = #"{"requests":2,"localRequests":1,"tokens":null,"localTokens":null,"inputTokens":null,"cachedInputTokens":null}"#
+        let legend = QwenStackedAreaChart.legend(try chart(split, uncounted), metric: .tokens)
+        // Only the counted interval gives a share, and the asterisk says so on both sides.
+        #expect(legend.qwenShare == "77%*" && legend.offloadShare == "23%*")
+        #expect(legend.help == "1 interval whose tokens were not all counted is left out of these shares.")
+        // The counted sum is not called a six-hour total.
+        #expect(legend.spoken.hasPrefix("Across the intervals whose tokens were all counted, 130 tokens"))
+        #expect(legend.spoken.contains("1 interval whose tokens were not all counted is left out"))
+        #expect(legend.spoken.contains("not six-hour totals"))
+        #expect(!legend.spoken.contains("Over six hours"))
+        // Requests always split, so the same chart's request legend is never marked.
+        let requests = QwenStackedAreaChart.legend(try chart(split, uncounted), metric: .requests)
+        #expect(requests.qwenShare == "67%" && requests.help == nil)
+
+        let twice = try chart(uncounted, uncounted)
+        #expect(QwenStackedAreaChart.legend(twice, metric: .tokens).qwenShare == "—")
+    }
+
     @Test func anExportFromBeforeTheSplitDrawsTheTotalLine() throws {
         let older = #"{"requests":4,"tokens":130,"inputTokens":100,"cachedInputTokens":35}"#
         let emptyOlder = #"{"requests":0,"tokens":0,"inputTokens":null,"cachedInputTokens":null}"#

@@ -224,8 +224,18 @@ struct UXRenderTests {
             let name = "strata-chart-lone\(light ? "-light" : "")"
             try await save(GlanceCard { QwenStackedAreaChart(chart: loneChart, metric: .tokens).padding(12) }
                 .frame(width: 396), name: name, directory: directory, light: light)
-            #expect(try renderedText(name, directory: directory).contains { $0.contains("Peak") })
+            let words = try renderedText(name, directory: directory)
+            #expect(words.contains { $0.contains("Peak") })
+            // 21 intervals were not fully counted, yet the counted ones still give a share
+            // (marked, with the reason in the tooltip) rather than a dash on both sides.
+            #expect(words.contains { $0.range(of: #"Qwen4\s*\d+%"#, options: .regularExpression) != nil }, "\(words)")
+            #expect(words.contains { $0.contains("DSF") }, "\(words)")
+            #expect(!words.contains { $0.range(of: #"(DSF|Qwen4)\s*—"#, options: .regularExpression) != nil }, "\(words)")
         }
+        // The marker and the wording are asserted on the legend itself, not on OCR of the image.
+        let loneLegend = QwenStackedAreaChart.legend(loneChart, metric: .tokens)
+        #expect(loneLegend.qwenShare == "28%*" && loneLegend.offloadShare == "72%*")
+        #expect(loneLegend.help?.hasPrefix("21 intervals") == true)
     }
 
     @Test func renderGoogleDeveloperGrant() async throws {
@@ -285,6 +295,42 @@ struct UXRenderTests {
         try await save(WalletSection(presentation: wallet, balanceSeries: series, now: now)
             .padding(Theme.edgeMargin).frame(width: PopoverRootView.popoverWidth).background(Theme.surface),
             name: "wallet-trends", directory: directory)
+    }
+
+    /// Zero is the floor of every balance trend and a zero balance is red (owner,
+    /// 7 Dec 2026), from the figures in the owner's Wallet: DeepSeek overdrawn by a
+    /// cent, OpenRouter drained to zero, Refuseless unchanged at a real balance.
+    @Test func renderWalletZeroFloor() async throws {
+        let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]!)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let now = GlanceFixtures.now
+        let snapshots = [
+            GlanceFixtures.balance("deepseek", .deepseek, "DeepSeek", Decimal(string: "-0.01")!),
+            GlanceFixtures.balance("openrouter", .openrouter, "OpenRouter", 0),
+            GlanceFixtures.balance("refuseless", .refuseless, "Refuseless", Decimal(string: "24.46")!),
+        ]
+        let wallet = WalletPresentation(snapshots: GlancePresentation(snapshots: snapshots, now: now).walletSnapshots,
+                                        now: now)
+        func readings(_ values: [Decimal]) -> [BalancePoint] {
+            values.enumerated().map { BalancePoint(measuredAt: now.addingTimeInterval(Double($0.offset - values.count) * 600), value: $0.element) }
+        }
+        var series: [String: [BalancePoint]] = [:]
+        for row in wallet.rows {
+            guard let id = row.balanceSeriesID else { continue }
+            switch row.vendor {
+            case .deepseek: series[id] = readings([Decimal(string: "-0.01")!, Decimal(string: "-0.01")!, Decimal(string: "-0.01")!])
+            case .openrouter: series[id] = readings([9, 9, 8, 6, 6, 3, 0, 0])
+            default: series[id] = readings([Decimal(string: "24.46")!, Decimal(string: "24.46")!])
+            }
+        }
+        for light in [false, true] {
+            try await save(WalletSection(presentation: wallet, balanceSeries: series, now: now)
+                .padding(Theme.edgeMargin).frame(width: PopoverRootView.popoverWidth).background(Theme.surface),
+                name: light ? "wallet-zero-floor-light" : "wallet-zero-floor", directory: directory, light: light)
+        }
+        #expect(wallet.rows.first { $0.vendor == .openrouter }?.tone == .exhausted)
+        #expect(wallet.rows.first { $0.vendor == .deepseek }?.tone == .negative)
+        #expect(wallet.rows.first { $0.vendor == .refuseless }?.tone == .normal)
     }
 
     /// A direct balance that could not be read shows its next step under the
