@@ -70,7 +70,7 @@ public final class QuotaStore {
     /// How many events `recentEvents` holds at most. The popover draws none of
     /// them; the footer counts the unseen ones, so the read is wide enough that
     /// a week of surfaced events fits and an older-looking new one is not cut off.
-    public static let recentEventsLimit = 200
+    public static let recentEventsLimit = 2_000
     public let googleDeveloperGrants: GoogleDeveloperGrantSession?
 
     /// Called on the main actor whenever `summary` changes.
@@ -248,7 +248,10 @@ public final class QuotaStore {
         guard eventsLoader != nil || resetNewsLoader != nil else { return }
         eventReadSerial += 1
         let serial = eventReadSerial
-        async let eventRead = eventsLoader?(nil, nil, Self.recentEventKinds, nil, Self.recentEventsLimit)
+        // Bounded by time, the same range the badge counts and the Events tab shows,
+        // so a busy week cannot be cut off by the row limit before it is counted.
+        async let eventRead = eventsLoader?(nil, nil, Self.recentEventKinds,
+                                            now.addingTimeInterval(-Self.unseenEventWindow), Self.recentEventsLimit)
         async let newsRead = resetNewsLoader?(now)
         let (read, news) = await (eventRead, newsRead)
         guard serial == eventReadSerial else { return }

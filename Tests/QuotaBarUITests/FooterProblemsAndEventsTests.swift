@@ -150,6 +150,28 @@ struct FooterProblemsAndEventsTests {
         #expect(store.seenEventIDs == ["recent"])
     }
 
+    @Test("the read is bounded by the counting window, so a busy week is counted whole")
+    func readIsTimeBounded() async throws {
+        let (defaults, name) = try suite()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let seen = ArgumentBox()
+        let week = (0..<500).map { event("busy\($0)", minute: -($0 % 9_000)) }
+        let store = QuotaStore(
+            manager: QuotaManager(providerFactory: { [] }),
+            eventsLoader: { _, _, _, since, limit in
+                seen.record(since: since, limit: limit)
+                return week
+            }, preferences: defaults)
+        await store.reloadRecentEvents(now: now)
+        // The loader is asked for exactly the last 7 days, with room for far more than
+        // the 200 the badge used to read, and every returned event is counted.
+        #expect(seen.since == now.addingTimeInterval(-QuotaStore.unseenEventWindow))
+        #expect((seen.limit ?? 0) > 500)
+        #expect(store.unseenEventCount == 500)
+        store.markEventsSeen()
+        #expect(store.unseenEventCount == 0)
+    }
+
     @Test("nothing counted means nothing to mark, and the stored ids stay bounded")
     func markNeverGuesses() async throws {
         let (defaults, name) = try suite()
@@ -167,6 +189,13 @@ struct FooterProblemsAndEventsTests {
         #expect(store.seenEventIDs.count == QuotaStore.seenEventIDsLimit)
         #expect(store.seenEventIDs.last == "e\(QuotaStore.seenEventIDsLimit + 49)")
     }
+}
+
+/// Records what a `@Sendable` events loader was asked for.
+private final class ArgumentBox: @unchecked Sendable {
+    private(set) var since: Date?
+    private(set) var limit: Int?
+    func record(since: Date?, limit: Int?) { self.since = since; self.limit = limit }
 }
 
 /// A mutable event list a `@Sendable` loader can read.
