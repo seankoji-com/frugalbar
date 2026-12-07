@@ -1058,7 +1058,9 @@ rule. Answers are ordered by when they arrived in the page (`at`, read from the
 document's monotonic clock, `performance.timeOrigin + performance.now()`, as each
 `/api/account` or billing response lands; `signInEvidenceAt`), never by when
 their callbacks ran or their messages reached Swift: the message bridge can
-deliver a billing answer after a newer 401. A billing observation that landed
+deliver a billing answer after a newer 401. Two answers with the same arrival
+time resolve to signed out, so the outcome never depends on callback order and
+an unknown never reads as a sign-in. A billing observation that landed
 mid-read outranks only the answers before it, and a later 401 in the same read
 still counts. Only a decoded linked entitlement counts as sign-in evidence from
 the page's own billing fetch; an empty body or an unrecognised status does not.

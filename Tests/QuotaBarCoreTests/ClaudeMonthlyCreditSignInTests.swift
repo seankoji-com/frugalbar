@@ -152,6 +152,23 @@ struct ClaudeMonthlyCreditSignInTests {
         #expect(state.accountCheckDue(now: at(61)))
     }
 
+    @Test("Answers with the same arrival time resolve to signed out, whatever order the callbacks ran")
+    func equalTimesFavourSignOut() {
+        // Sign-out recorded first, then a same-instant sign-in from billing
+        // or an account read: the sign-out stands.
+        var first = ClaudeMonthlyCreditSessionState()
+        first.recordAccountCheck(out(1), now: at(0))
+        first.observe(text: linked, query: query, retryAfter: nil, now: at(5), arrivedAt: at(1))
+        #expect(first.signedOut == true)
+        first.recordAccountCheck(named(1), now: at(0))
+        #expect(first.signedOut == true)
+        // Sign-in recorded first, then a same-instant sign-out: it wins.
+        var second = ClaudeMonthlyCreditSessionState()
+        second.observe(text: linked, query: query, retryAfter: nil, now: at(5), arrivedAt: at(1))
+        second.recordAccountCheck(out(1), now: at(0))
+        #expect(second.signedOut == true)
+    }
+
     @Test("Disconnecting forgets the verdict")
     func resetForgets() {
         var state = ClaudeMonthlyCreditSessionState()

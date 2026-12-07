@@ -372,9 +372,15 @@ struct ClaudeMonthlyCreditSessionState {
         }
     }
 
-    /// An answer older than the one already recorded changes nothing.
+    /// An answer older than the one already recorded changes nothing. Two
+    /// answers can share an arrival time (the page clock may be coarsened to a
+    /// millisecond), and then which is newer is unknown: the sign-out wins, so
+    /// the outcome never depends on callback order and an unknown never reads
+    /// as a healthy sign-in. The once-a-minute account check clears it if the
+    /// session is in fact signed in.
     private mutating func recordSignIn(_ out: Bool, at: Date) {
         if let signInEvidenceAt, at < signInEvidenceAt { return }
+        if let signInEvidenceAt, at == signInEvidenceAt, !out, signedOut == true { return }
         signedOut = out
         signInEvidenceAt = at
     }
