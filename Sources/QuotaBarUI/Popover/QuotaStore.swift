@@ -23,7 +23,7 @@ public final class QuotaStore {
     /// claude.ai answered that the billing session is signed out. Asked on
     /// every redraw (the session is not observable); tests leave it false so
     /// no real web view is created.
-    @ObservationIgnored public let claudeWebSignedOut: @MainActor () -> Bool
+    @ObservationIgnored public let claudeWebStatus: @MainActor () -> ClaudeWebStatus
     /// Asks the claude.ai session to re-check a sign-out on every load and
     /// refresh, independently of the Claude quota poll, which may not reach
     /// it (a locked vault, discovery failing). The session keeps its cadence.
@@ -139,7 +139,7 @@ public final class QuotaStore {
         activityStatusLoader: (@Sendable () async -> ActivityIngestionEngine.Status?)? = nil,
         googleDeveloperGrants: GoogleDeveloperGrantSession? = nil,
         claudeConsole: ClaudeConsoleCreditMonitor? = nil,
-        claudeWebSignedOut: @escaping @MainActor () -> Bool = { false },
+        claudeWebStatus: @escaping @MainActor () -> ClaudeWebStatus = { .notTracked },
         claudeWebRecheck: @escaping @MainActor () -> Void = {},
         preferences: UserDefaults = CredentialStore.preferences
     ) {
@@ -147,7 +147,7 @@ public final class QuotaStore {
         self.seenEventIDs = preferences.stringArray(forKey: Self.seenEventIDsKey) ?? []
         self.manager = manager
         self.claudeConsole = claudeConsole
-        self.claudeWebSignedOut = claudeWebSignedOut
+        self.claudeWebStatus = claudeWebStatus
         self.claudeWebRecheck = claudeWebRecheck
         self.historyRecorder = historyRecorder
         self.readingsLoader = readingsLoader

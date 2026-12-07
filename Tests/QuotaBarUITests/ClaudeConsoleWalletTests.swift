@@ -134,7 +134,7 @@ struct ClaudeConsoleWalletTests {
     @Test func popoverSaysTheClaudeBillingSessionIsSignedOut() async throws {
         let other = try #require(GlanceFixtures.batchWithWallet.first { $0.vendorId == .openrouter })
         let manager = QuotaManager(providerFactory: { [FixtureProvider(snapshot: other)] }, displayPreferences: { .default })
-        let store = QuotaStore(manager: manager, claudeWebSignedOut: { true })
+        let store = QuotaStore(manager: manager, claudeWebStatus: { .signedOut })
         await store.load()
         let text = try await popoverText(store, name: "claude-billing-signed-out")
         #expect(text.contains("Signed out"))

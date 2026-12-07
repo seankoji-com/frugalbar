@@ -1067,10 +1067,17 @@ only the billing half is discarded. The account check runs ahead of the
 billing throttle and any billing `Retry-After` (`accountCheckDue`): once a
 minute while signed out, so a sign-in in Settings clears the line, and every
 five minutes otherwise, so a session that ends during a long billing backoff
-still shows. A clock that stepped back allows a check. The re-check of a
-sign-out is also asked on every store load and refresh
-(`QuotaStore.claudeWebRecheck`, `recheckSignInIfDue`), because the Claude quota
-poll may never reach this session (a locked vault, discovery failing). A read checks its connection (`isCurrent`) before any WebKit work and
+still shows. A clock that stepped back allows a check. The check is also asked
+on every store load and refresh (`QuotaStore.claudeWebRecheck`,
+`recheckSignInIfDue`) for any verdict, the unknown one after a relaunch
+included, because the Claude quota poll may never reach this session (a locked
+vault, discovery failing); a hidden Claude is not asked. A sign-out, or a
+different account answering, forgets the cached credit and its verified
+account; only a fresh verified billing read brings one back. The Wallet draws a
+claude.ai credit only while the session vouches for the exact identities it
+carries (`ClaudeWebStatus.signedIn(identities:)`,
+`WalletPresentation.claudeWebVouches`), so a copy cached in a snapshot before a
+sign-out or an account change is not drawn. A read checks its connection (`isCurrent`) before any WebKit work and
 again after its account check, so a Disconnect, even one landing while the read
 was queued, stops it. The Wallet then draws "API
 Credit · Signed out" with the sign-in remedy, in place of any credit the session

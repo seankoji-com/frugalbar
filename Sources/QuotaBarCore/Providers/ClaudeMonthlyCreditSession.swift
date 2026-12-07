@@ -74,9 +74,13 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
     /// names. Read by Settings to say why the credit is drawn under no row.
     public var webIdentities: Set<String>? { isEnabled ? state.webIdentities : nil }
 
-    /// claude.ai answered that no one is signed in. The Wallet then says so
-    /// instead of dropping the API Credit line without a word.
-    public var isSignedOut: Bool { isEnabled && state.signedOut == true }
+    /// What the Wallet may draw from this session: "Signed out" when claude.ai
+    /// said no one is signed in, otherwise only a credit that carries the
+    /// identity this session currently vouches for (`ClaudeWebStatus`).
+    public var webStatus: ClaudeWebStatus {
+        guard isEnabled else { return .notTracked }
+        return state.signedOut == true ? .signedOut : .signedIn(identities: state.webIdentities)
+    }
 
     private var sharedRead = CoalescedRead<ClaudeMonthlyCredit?>()
 
@@ -92,12 +96,14 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
         return await sharedRead.run { await self.performRead(now: now, generation: generation) }
     }
 
-    /// Called on every popover load and refresh. While signed out, re-checks
-    /// the sign-in through the shared read when its cadence allows, so the
-    /// line recovers after a sign-in even when no Claude quota poll reaches
-    /// this session (a locked vault, discovery failing).
+    /// Called on every popover load and refresh. Checks the sign-in through
+    /// the shared read when its cadence allows, whatever the verdict
+    /// (including the unknown one after a relaunch), so the line reflects the
+    /// session even when no Claude quota poll reaches this session (a locked
+    /// vault, discovery failing). A hidden Claude is not read at all.
     public func recheckSignInIfDue(now: Date) {
-        guard !TestHost.isActive, isEnabled, state.signedOut == true, state.accountCheckDue(now: now) else { return }
+        guard !TestHost.isActive, isEnabled, !CredentialStore.hiddenProviders.contains(.claude),
+              state.accountCheckDue(now: now) else { return }
         Task { _ = await read(now: now) }
     }
 
@@ -379,11 +385,28 @@ struct ClaudeMonthlyCreditSessionState {
     }
 
     /// `reads` in the order they were made; the last definitive one decides.
+    /// A sign-out, or a different account signed in, also forgets the credit
+    /// and its verified account: it belonged to the earlier session, and only
+    /// a fresh verified billing read may bring a credit back.
     private mutating func recordSignIn(reads: [Any?]) {
         for read in reads.reversed() {
-            if (read as? [String: Any])?["signedOut"] as? Bool == true { signedOut = true; return }
-            if Self.account(read) != nil { signedOut = false; return }
+            if (read as? [String: Any])?["signedOut"] as? Bool == true {
+                signedOut = true
+                forgetCredit()
+                return
+            }
+            if let account = Self.account(read) {
+                signedOut = false
+                if let verifiedAccount, verifiedAccount.lowercased() != account.lowercased() { forgetCredit() }
+                return
+            }
         }
+    }
+
+    private mutating func forgetCredit() {
+        credit = nil
+        verifiedAccount = nil
+        verificationPending = false
     }
 
     /// The identity of the credit on screen: its verified account paired with
@@ -504,6 +527,20 @@ struct ClaudeMonthlyCreditSessionState {
             return false
         }
     }
+}
+
+/// What the Wallet may draw from the claude.ai billing session.
+public enum ClaudeWebStatus: Equatable, Sendable {
+    /// No session is connected (or tests that do not model one): draw what
+    /// the snapshots carry.
+    case notTracked
+    /// claude.ai said no one is signed in: draw "Signed out", never a credit.
+    case signedOut
+    /// Draw a credit only when it carries exactly these identities: the
+    /// account and organisation the session currently vouches for. Nil means
+    /// it vouches for none yet, so no credit is drawn. A copy cached in a
+    /// snapshot from an earlier session no longer matches and is not drawn.
+    case signedIn(identities: Set<String>?)
 }
 
 /// First completion wins, including cancellation and timeout. WebKit can call

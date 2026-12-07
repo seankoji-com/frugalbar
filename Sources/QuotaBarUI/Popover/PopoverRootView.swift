@@ -261,8 +261,9 @@ public struct PopoverRootView: View {
                                         googleFailure: grant?.failure, googleIsReading: grant?.isReading ?? false,
                                         console: console?.reading, consoleOrganization: console?.organization,
                                         consoleFailure: console?.failure,
-                                        claudeWebSignedOut: !CredentialStore.hiddenProviders.contains(.claude)
-                                            && store.claudeWebSignedOut())
+                                        // A hidden Claude draws no Claude lines at all.
+                                        claudeWeb: CredentialStore.hiddenProviders.contains(.claude)
+                                            ? .notTracked : store.claudeWebStatus())
         return VStack(spacing: Theme.sectionGap) {
             ProviderGridView(
                 presentation: grid,

@@ -17,7 +17,7 @@ struct ClaudeAPICreditSignedOutTests {
     @Test("A signed-out claude.ai session is a line that says so, never a vanished one")
     func signedOutLine() throws {
         #expect(!WalletPresentation(snapshots: [], now: now).rows.contains { $0.id == "claude.monthly-credit.signed-out" })
-        let wallet = WalletPresentation(snapshots: [], now: now, claudeWebSignedOut: true)
+        let wallet = WalletPresentation(snapshots: [], now: now, claudeWeb: .signedOut)
         let line = try #require(wallet.rows.first { $0.id == "claude.monthly-credit.signed-out" })
         #expect(line.title == "API Credit")
         #expect(line.figure == "Signed out")
@@ -33,7 +33,7 @@ struct ClaudeAPICreditSignedOutTests {
         #expect(signedIn.rows.filter { $0.title == "API Credit" }.map(\.figure) == ["$200.00 grant"])
 
         let wallet = WalletPresentation(snapshots: [try snapshot()], now: now,
-                                        console: try console(remaining: 0), claudeWebSignedOut: true)
+                                        console: try console(remaining: 0), claudeWeb: .signedOut)
         let apiCredit = wallet.rows.filter { $0.title == "API Credit" }
         #expect(apiCredit.count == 1)
         #expect(apiCredit.first?.id == "claude.monthly-credit.signed-out")
@@ -42,10 +42,27 @@ struct ClaudeAPICreditSignedOutTests {
         #expect(wallet.rows.contains { $0.title.hasPrefix("Claude Console total balance") })
     }
 
-    private func snapshot() throws -> QuotaSnapshot {
-        let credit = try #require(try ClaudeMonthlyCredit.decode(Data(
+    @Test("A credit is drawn only while the session vouches for the identity it carries")
+    func creditNeedsTheSessionsVouch() throws {
+        let accountA: Set<String> = ["account|a|org"], accountB: Set<String> = ["account|b|org"]
+        func apiCredit(_ status: ClaudeWebStatus) throws -> [String?] {
+            WalletPresentation(snapshots: [try snapshot(identities: accountA)], now: now, claudeWeb: status)
+                .rows.filter { $0.title == "API Credit" }.map(\.figure)
+        }
+        #expect(try apiCredit(.notTracked) == ["$200.00 grant"])
+        #expect(try apiCredit(.signedIn(identities: accountA)) == ["$200.00 grant"])
+        // Signed in again as another account, or not yet verified: the copy
+        // from the earlier session is not drawn.
+        #expect(try apiCredit(.signedIn(identities: accountB)).isEmpty)
+        #expect(try apiCredit(.signedIn(identities: nil)).isEmpty)
+        #expect(try apiCredit(.signedOut) == ["Signed out"])
+    }
+
+    private func snapshot(identities: Set<String>? = nil) throws -> QuotaSnapshot {
+        var credit = try #require(try ClaudeMonthlyCredit.decode(Data(
             #"{"status":"linked","monthly_credit_usd":"200","next_grant_at":"2026-10-01T00:00:00Z"}"#.utf8),
             now: now))
+        credit.webIdentities = identities
         var snapshot = QuotaSnapshot(id: "claude", vendorId: .claude, displayName: "Claude",
             category: .aiSubscriptions, metric: .subscription(tierName: nil, renewalDate: nil),
             status: .measured(.none), resetsAt: nil, lastUpdated: now, auxiliaryInfo: nil)

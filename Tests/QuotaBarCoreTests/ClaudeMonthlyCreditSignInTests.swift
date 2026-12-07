@@ -99,12 +99,12 @@ struct ClaudeMonthlyCreditSignInTests {
         var state = ClaudeMonthlyCreditSessionState()
         state.observe(text: linked, query: query, retryAfter: nil, now: at(0))
         state.observe(text: linked, query: otherQuery, retryAfter: nil, now: at(1))
-        let credit = state.credit
-        state.completeRead(text: #"{"before":\#(named),"after":\#(out),"billing":{"_failed":true}}"#,
+        state.completeRead(text: #"{"before":\#(named),"after":\#(out),"billing":\#(linked)}"#,
                            query: query, generation: state.generation, now: at(2))
         #expect(state.signedOut == true)
-        // The billing half still belongs to the old query and is discarded.
-        #expect(state.credit == credit)
+        // The sign-out forgot the credit, and the billing half still belongs
+        // to the old query, so it does not bring one back.
+        #expect(state.credit == nil)
         #expect(state.query == otherQuery)
     }
 
@@ -145,6 +145,35 @@ struct ClaudeMonthlyCreditSignInTests {
         #expect(state.accountCheckDue(now: at(61)))
         // The wall clock stepped back an hour: allowed, not parked for an hour.
         #expect(state.accountCheckAllowed(now: at(-3600)))
+    }
+
+    @Test("A sign-out, or another account signing in, forgets the earlier session's credit")
+    func signOutForgetsCredit() {
+        let other = "22222222-2222-4222-8222-222222222222"
+        var state = ClaudeMonthlyCreditSessionState()
+        state.observe(text: linked, query: query, retryAfter: nil, now: at(0))
+        state.completeRead(text: #"{"before":\#(named),"after":\#(named),"billing":\#(linked)}"#,
+                           query: query, generation: state.generation, now: at(1))
+        #expect(state.credit != nil && state.webIdentities != nil)
+        state.recordAccountCheck(out)
+        #expect(state.credit == nil && state.webIdentities == nil)
+        // Signing in again restores nothing until a fresh verified read.
+        state.recordAccountCheck(named)
+        #expect(state.signedOut == false && state.credit == nil)
+
+        var switched = ClaudeMonthlyCreditSessionState()
+        switched.observe(text: linked, query: query, retryAfter: nil, now: at(0))
+        switched.completeRead(text: #"{"before":\#(named),"after":\#(named),"billing":\#(linked)}"#,
+                              query: query, generation: switched.generation, now: at(1))
+        switched.recordAccountCheck(#"{"uuid":"\#(other)"}"#)
+        #expect(switched.signedOut == false && switched.credit == nil && switched.webIdentities == nil)
+        // The same account answering again keeps its credit.
+        var same = ClaudeMonthlyCreditSessionState()
+        same.observe(text: linked, query: query, retryAfter: nil, now: at(0))
+        same.completeRead(text: #"{"before":\#(named),"after":\#(named),"billing":\#(linked)}"#,
+                          query: query, generation: same.generation, now: at(1))
+        same.recordAccountCheck(named)
+        #expect(same.credit != nil && same.webIdentities != nil)
     }
 
     @Test("Disconnecting forgets the verdict")
