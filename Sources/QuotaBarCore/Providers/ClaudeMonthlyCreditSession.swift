@@ -92,6 +92,15 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
         return await sharedRead.run { await self.performRead(now: now, generation: generation) }
     }
 
+    /// Called on every popover load and refresh. While signed out, re-checks
+    /// the sign-in through the shared read when its cadence allows, so the
+    /// line recovers after a sign-in even when no Claude quota poll reaches
+    /// this session (a locked vault, discovery failing).
+    public func recheckSignInIfDue(now: Date) {
+        guard !TestHost.isActive, isEnabled, state.signedOut == true, state.accountCheckDue(now: now) else { return }
+        Task { _ = await read(now: now) }
+    }
+
     private func performRead(now: Date, generation: UUID) async -> ClaudeMonthlyCredit? {
         // Checked again where the work starts, before any WebKit request.
         guard isEnabled, state.isCurrent(generation) else { return nil }
@@ -113,10 +122,10 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
     }
 
     private func readCredit(now: Date) async -> ClaudeMonthlyCredit? {
-        // A confirmed sign-out is re-checked on its own cadence, ahead of the
-        // billing throttle and any billing Retry-After: after a sign-in in
-        // Settings, the account answer is what clears the line.
-        if state.signedOut == true, state.accountCheckAllowed(now: now), pendingRead == nil,
+        // The sign-in is checked on its own cadence (`accountCheckDue`), ahead
+        // of the billing throttle and any billing Retry-After: those govern
+        // billing, and behind them a sign-out could go unseen for a day.
+        if state.accountCheckDue(now: now), pendingRead == nil,
            !webView.isLoading, webView.url?.scheme == "https", webView.url?.host == "claude.ai" {
             state.noteAccountCheck(at: now)
             // Disconnected, reconnected or cancelled while it ran: this read
@@ -150,6 +159,8 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
             return state.credit
         }
         let generation = state.generation
+        // The bracketed read asks the account too.
+        state.noteAccountCheck(at: now)
         let evaluation = ClaudeMonthlyCreditEvaluation()
         pendingRead = evaluation
         defer { if pendingRead === evaluation { pendingRead = nil } }
@@ -341,13 +352,19 @@ struct ClaudeMonthlyCreditSessionState {
     /// than parking the cadence until it catches up.
     private(set) var accountCheckedAt: Date?
 
-    func accountCheckAllowed(now: Date) -> Bool {
+    func accountCheckAllowed(now: Date, interval: TimeInterval = 60) -> Bool {
         guard let accountCheckedAt else { return true }
-        return now < accountCheckedAt || now.timeIntervalSince(accountCheckedAt) >= 60
+        return now < accountCheckedAt || now.timeIntervalSince(accountCheckedAt) >= interval
     }
 
-    /// A confirmed sign-out whose re-check is allowed now.
-    func accountCheckDue(now: Date) -> Bool { signedOut == true && accountCheckAllowed(now: now) }
+    /// An account check that runs ahead of the billing throttle and any
+    /// billing `Retry-After`, which apply to billing, not to the account
+    /// endpoint. Once a minute while signed out, so a sign-in clears the line;
+    /// every five minutes otherwise, so a session that ends during a long
+    /// billing backoff still turns into "Signed out".
+    func accountCheckDue(now: Date) -> Bool {
+        accountCheckAllowed(now: now, interval: signedOut == true ? 60 : 300)
+    }
 
     mutating func noteAccountCheck(at now: Date) { accountCheckedAt = now }
 

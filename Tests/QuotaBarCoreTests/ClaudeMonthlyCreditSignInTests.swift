@@ -120,11 +120,22 @@ struct ClaudeMonthlyCreditSignInTests {
         #expect(state.signedOut == nil)
     }
 
+    @Test("While signed in, the sign-in is still re-checked every five minutes, whatever billing's backoff")
+    func signedInCadence() {
+        var state = ClaudeMonthlyCreditSessionState()
+        #expect(state.accountCheckDue(now: at(0)))
+        state.recordAccountCheck(named)
+        state.noteAccountCheck(at: at(0))
+        state.retryNotBefore = at(86_400)
+        #expect(!state.accountCheckDue(now: at(60)))
+        #expect(!state.accountCheckDue(now: at(299)))
+        #expect(state.accountCheckDue(now: at(300)))
+    }
+
     @Test("Both account checks share one minute's cadence, and a clock step back does not park it")
     func accountCheckCadence() {
         var state = ClaudeMonthlyCreditSessionState()
         #expect(state.accountCheckAllowed(now: at(0)))
-        #expect(!state.accountCheckDue(now: at(0)))
         state.recordAccountCheck(out)
         #expect(state.accountCheckDue(now: at(1)))
         state.noteAccountCheck(at: at(1))

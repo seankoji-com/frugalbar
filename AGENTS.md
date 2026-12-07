@@ -1063,11 +1063,14 @@ from the wall clock) and a per-document sequence were each tried and each could
 be reversed, by a slow message bridge, a clock step or a navigation. A decoded
 linked entitlement seen while signed out only asks the next poll to check at
 once. Account answers count even when the page switched billing query mid-read;
-only the billing half is discarded. One cadence gates both account checks
-(`accountCheckAllowed`, once a minute; a clock that stepped back allows a
-check); while signed out the check runs ahead of the billing throttle and any
-billing `Retry-After` (`accountCheckDue`), so a sign-in in Settings clears the
-line. A read checks its connection (`isCurrent`) before any WebKit work and
+only the billing half is discarded. The account check runs ahead of the
+billing throttle and any billing `Retry-After` (`accountCheckDue`): once a
+minute while signed out, so a sign-in in Settings clears the line, and every
+five minutes otherwise, so a session that ends during a long billing backoff
+still shows. A clock that stepped back allows a check. The re-check of a
+sign-out is also asked on every store load and refresh
+(`QuotaStore.claudeWebRecheck`, `recheckSignInIfDue`), because the Claude quota
+poll may never reach this session (a locked vault, discovery failing). A read checks its connection (`isCurrent`) before any WebKit work and
 again after its account check, so a Disconnect, even one landing while the read
 was queued, stops it. The Wallet then draws "API
 Credit · Signed out" with the sign-in remedy, in place of any credit the session

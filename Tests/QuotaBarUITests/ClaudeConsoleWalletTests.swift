@@ -143,6 +143,20 @@ struct ClaudeConsoleWalletTests {
         #expect(!(try await popoverText(signedIn, name: "claude-billing-signed-in")).contains("Signed out"))
     }
 
+    @Test func everyLoadAndRefreshAsksTheClaudeSessionToRecheckItsSignIn() async throws {
+        final class Counter { var calls = 0 }
+        let counter = Counter()
+        let other = try #require(GlanceFixtures.batchWithWallet.first { $0.vendorId == .openrouter })
+        let manager = QuotaManager(providerFactory: { [FixtureProvider(snapshot: other)] }, displayPreferences: { .default })
+        let store = QuotaStore(manager: manager, claudeWebRecheck: { counter.calls += 1 })
+        await store.load()
+        #expect(counter.calls == 1)
+        await store.forceRefresh()
+        #expect(counter.calls == 2)
+        await store.applyProviderPreferences()
+        #expect(counter.calls == 3)
+    }
+
     private func popoverText(_ store: QuotaStore, name: String) async throws -> String {
         let host = NSHostingView(rootView: PopoverRootView(store: store, availableHeightProvider: { 800 })
             .environment(\.colorScheme, .dark))

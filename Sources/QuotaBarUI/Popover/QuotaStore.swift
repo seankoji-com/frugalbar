@@ -24,6 +24,10 @@ public final class QuotaStore {
     /// every redraw (the session is not observable); tests leave it false so
     /// no real web view is created.
     @ObservationIgnored public let claudeWebSignedOut: @MainActor () -> Bool
+    /// Asks the claude.ai session to re-check a sign-out on every load and
+    /// refresh, independently of the Claude quota poll, which may not reach
+    /// it (a locked vault, discovery failing). The session keeps its cadence.
+    @ObservationIgnored let claudeWebRecheck: @MainActor () -> Void
     /// Recent-pace forecast per provider instance, from recorded history. Empty
     /// when no `readingsLoader` was given or history is too thin to fit a trend.
     /// Keyed by `snapshot.id`, so two OpenCode Go workspaces get their own
@@ -136,6 +140,7 @@ public final class QuotaStore {
         googleDeveloperGrants: GoogleDeveloperGrantSession? = nil,
         claudeConsole: ClaudeConsoleCreditMonitor? = nil,
         claudeWebSignedOut: @escaping @MainActor () -> Bool = { false },
+        claudeWebRecheck: @escaping @MainActor () -> Void = {},
         preferences: UserDefaults = CredentialStore.preferences
     ) {
         self.preferences = preferences
@@ -143,6 +148,7 @@ public final class QuotaStore {
         self.manager = manager
         self.claudeConsole = claudeConsole
         self.claudeWebSignedOut = claudeWebSignedOut
+        self.claudeWebRecheck = claudeWebRecheck
         self.historyRecorder = historyRecorder
         self.readingsLoader = readingsLoader
         self.vendorReadingsLoader = vendorReadingsLoader
@@ -276,6 +282,7 @@ public final class QuotaStore {
     public func load() async {
         googleDeveloperGrants?.scheduleRefresh()
         claudeConsole?.refreshIfNeeded()
+        claudeWebRecheck()
         await run { await self.manager.refresh() }
     }
 
@@ -329,6 +336,7 @@ public final class QuotaStore {
     /// clicks carry interactive Keychain unlock intent.
     public func forceRefresh(allowInteractiveUnlock: Bool = false) async {
         claudeConsole?.refreshIfNeeded(force: allowInteractiveUnlock)
+        claudeWebRecheck()
         if isRefreshing {
             // Join the manager's pass while it can still select only skipped
             // or failed providers. Queuing a separate forced pass here would
