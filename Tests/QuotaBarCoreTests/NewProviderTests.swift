@@ -1471,7 +1471,7 @@ struct CommandCodeQuotaProviderTests {
 
     @Test("'limited' alone, with no usage or credit rows, is not a reading")
     func limitedWithoutRows() throws {
-        // The flag says the plan has window caps, not what is spent: with no
+        // The flag says nothing about what is spent: with no
         // figure behind it there is nothing to draw, and it must not render as
         // a healthy provider either.
         let response = try #require(

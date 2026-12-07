@@ -15,7 +15,7 @@ struct AccountBlockedConsistencyTests {
     /// A pool the vendor stopped on its badge with its windows well under 100%
     /// (OpenCode Go's `rate-limited` is the live producer). The fixture keeps
     /// Command Code's id and group only because the grid tests below need one
-    /// DeepSeek-group pool: Command Code's own `limited` flag is a plan trait
+    /// DeepSeek-group pool: Command Code's own `limited` flag is a meter-display flag
     /// and no longer produces this state (see the regression test below).
     private var limited: QuotaSnapshot {
         Fixtures.snapshot("commandcode", .commandcode, "Command Code", [
@@ -65,7 +65,7 @@ struct AccountBlockedConsistencyTests {
     /// to decide whether to draw its window meters, not a block verdict. This
     /// runs a live-shaped payload with it set through the real provider mapping
     /// and asks every surface.
-    @Test("Command Code's plan-trait `limited: true` with calm windows reads usable on every surface")
+    @Test("Command Code's `limited: true` with calm windows reads usable on every surface")
     func commandCodeLimitedFlagIsNotABlock() throws {
         let fiveHourReset = Int((now.timeIntervalSince1970 + 3 * 3600) * 1000)
         let weeklyReset = Int((now.timeIntervalSince1970 + 48 * 3600) * 1000)
