@@ -155,11 +155,22 @@ struct ClaudeMonthlyCreditSignInTests {
         state.completeRead(text: #"{"before":\#(named),"after":\#(named),"billing":\#(linked)}"#,
                            query: query, generation: state.generation, now: at(1))
         #expect(state.credit != nil && state.webIdentities != nil)
+        let before = state.observationCounter
         state.recordAccountCheck(out)
         #expect(state.credit == nil && state.webIdentities == nil)
-        // Signing in again restores nothing until a fresh verified read.
+        // Everything accepted up to the sign-out is from the earlier session.
+        #expect(state.credibleAfter == before)
+        // Signing in again restores nothing until a fresh verified read, and
+        // that read is accepted after the sign-out.
         state.recordAccountCheck(named)
         #expect(state.signedOut == false && state.credit == nil)
+        state.completeRead(text: #"{"before":\#(named),"after":\#(named),"billing":\#(linked)}"#,
+                           query: query, generation: state.generation, now: at(2))
+        #expect((state.credit?.observation ?? 0) > state.credibleAfter)
+        // A reconnect is a new session too.
+        let reconnected = state.observationCounter
+        state.reset()
+        #expect(state.credibleAfter == reconnected)
 
         var switched = ClaudeMonthlyCreditSessionState()
         switched.observe(text: linked, query: query, retryAfter: nil, now: at(0))
@@ -174,6 +185,32 @@ struct ClaudeMonthlyCreditSignInTests {
                           query: query, generation: same.generation, now: at(1))
         same.recordAccountCheck(named)
         #expect(same.credit != nil && same.webIdentities != nil)
+    }
+
+    @Test("The standalone account check runs only when the billing read cannot, so the two never stack")
+    func standaloneCheckOnlyWhenBillingCannotRun() {
+        var state = ClaudeMonthlyCreditSessionState()
+        // No query yet: billing cannot run, so the standalone check does.
+        #expect(state.standaloneAccountCheckDue(now: at(0)))
+        state.observe(text: linked, query: query, retryAfter: nil, now: at(0))
+        // The page's own fetch left the credit unverified: the billing read
+        // runs now, and its bracket is the account check.
+        #expect(state.billingReadAllowed(now: at(1)))
+        #expect(!state.standaloneAccountCheckDue(now: at(1)))
+        state.completeRead(text: #"{"before":\#(named),"after":\#(named),"billing":\#(linked)}"#,
+                           query: query, generation: state.generation, now: at(1))
+        state.noteAccountCheck(at: at(1))
+        // Within the five-minute billing throttle the account check is not due either.
+        #expect(!state.standaloneAccountCheckDue(now: at(100)))
+        // Billing backed off for a day: the account is still checked every five minutes.
+        state.retryNotBefore = at(86_400)
+        #expect(!state.billingReadAllowed(now: at(301)))
+        #expect(state.standaloneAccountCheckDue(now: at(301)))
+        // Once billing may run again, its bracket takes over.
+        state.retryNotBefore = nil
+        state.attemptedAt = at(0)
+        #expect(state.billingReadAllowed(now: at(301)))
+        #expect(!state.standaloneAccountCheckDue(now: at(301)))
     }
 
     @Test("Disconnecting forgets the verdict")

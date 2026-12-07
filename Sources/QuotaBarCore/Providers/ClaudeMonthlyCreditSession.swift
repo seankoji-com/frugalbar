@@ -79,7 +79,9 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
     /// identity this session currently vouches for (`ClaudeWebStatus`).
     public var webStatus: ClaudeWebStatus {
         guard isEnabled else { return .notTracked }
-        return state.signedOut == true ? .signedOut : .signedIn(identities: state.webIdentities)
+        return state.signedOut == true
+            ? .signedOut
+            : .signedIn(identities: state.webIdentities, acceptedAfter: state.credibleAfter)
     }
 
     private var sharedRead = CoalescedRead<ClaudeMonthlyCredit?>()
@@ -128,10 +130,12 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
     }
 
     private func readCredit(now: Date) async -> ClaudeMonthlyCredit? {
-        // The sign-in is checked on its own cadence (`accountCheckDue`), ahead
-        // of the billing throttle and any billing Retry-After: those govern
-        // billing, and behind them a sign-out could go unseen for a day.
-        if state.accountCheckDue(now: now), pendingRead == nil,
+        // The sign-in is checked on its own cadence, ahead of the billing
+        // throttle and any billing Retry-After: those govern billing, and
+        // behind them a sign-out could go unseen for a day. When the billing
+        // read will run this time, its own account reads are the check, so no
+        // extra request delays it past a row's enrichment deadline.
+        if state.standaloneAccountCheckDue(now: now), pendingRead == nil,
            !webView.isLoading, webView.url?.scheme == "https", webView.url?.host == "claude.ai" {
             state.noteAccountCheck(at: now)
             // Disconnected, reconnected or cancelled while it ran: this read
@@ -372,6 +376,22 @@ struct ClaudeMonthlyCreditSessionState {
         accountCheckAllowed(now: now, interval: signedOut == true ? 60 : 300)
     }
 
+    /// Whether a billing read may run now: a query is known and neither the
+    /// vendor's Retry-After nor the five-minute throttle holds it back.
+    func billingReadAllowed(now: Date) -> Bool {
+        guard query != nil else { return false }
+        if let retryNotBefore, now < retryNotBefore { return false }
+        if !verificationPending, let attemptedAt, now.timeIntervalSince(attemptedAt) < 300 { return false }
+        return true
+    }
+
+    /// The standalone account check runs only when it is due and the billing
+    /// read cannot run; otherwise the billing read's own account reads are the
+    /// check, so the two never stack inside one row's enrichment deadline.
+    func standaloneAccountCheckDue(now: Date) -> Bool {
+        accountCheckDue(now: now) && !billingReadAllowed(now: now)
+    }
+
     mutating func noteAccountCheck(at now: Date) { accountCheckedAt = now }
 
     /// True while `generation` is still this connection's.
@@ -407,7 +427,14 @@ struct ClaudeMonthlyCreditSessionState {
         credit = nil
         verifiedAccount = nil
         verificationPending = false
+        credibleAfter = observationCounter
     }
+
+    /// Credits accepted at or before this observation belong to a session
+    /// that has since signed out, changed account or disconnected. A copy
+    /// cached in a snapshot keeps its identities, so the identities alone
+    /// cannot tell it from a fresh read of the same account; this can.
+    private(set) var credibleAfter = 0
 
     /// The identity of the credit on screen: its verified account paired with
     /// the organisation its billing query names. Nil unless both are known.
@@ -431,6 +458,8 @@ struct ClaudeMonthlyCreditSessionState {
         let counter = observationCounter
         self = Self()
         observationCounter = counter
+        // A reconnect is a new session: nothing accepted before it is current.
+        credibleAfter = counter
     }
 
     /// Opening an enabled connection is inspection, not reconnection.
@@ -536,11 +565,14 @@ public enum ClaudeWebStatus: Equatable, Sendable {
     case notTracked
     /// claude.ai said no one is signed in: draw "Signed out", never a credit.
     case signedOut
-    /// Draw a credit only when it carries exactly these identities: the
-    /// account and organisation the session currently vouches for. Nil means
-    /// it vouches for none yet, so no credit is drawn. A copy cached in a
-    /// snapshot from an earlier session no longer matches and is not drawn.
-    case signedIn(identities: Set<String>?)
+    /// Draw a credit only when it carries exactly these identities (the
+    /// account and organisation the session currently vouches for) and was
+    /// accepted after `acceptedAfter` (`ClaudeMonthlyCredit.observation`), the
+    /// last sign-out, account change or reconnect. Nil identities means it
+    /// vouches for none yet, so no credit is drawn. A copy cached in a
+    /// snapshot before a sign-out fails one test or the other, even when the
+    /// same account signs back in.
+    case signedIn(identities: Set<String>?, acceptedAfter: Int)
 }
 
 /// First completion wins, including cancellation and timeout. WebKit can call

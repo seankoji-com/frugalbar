@@ -353,9 +353,9 @@ struct WalletPresentation: Equatable, Sendable {
         switch status {
         case .notTracked: return true
         case .signedOut: return false
-        case .signedIn(let identities):
-            guard let identities, let carried = credit?.webIdentities else { return false }
-            return carried == identities
+        case .signedIn(let identities, let acceptedAfter):
+            guard let identities, let credit, let carried = credit.webIdentities else { return false }
+            return carried == identities && credit.observation > acceptedAfter
         }
     }
 

@@ -50,11 +50,14 @@ struct ClaudeAPICreditSignedOutTests {
                 .rows.filter { $0.title == "API Credit" }.map(\.figure)
         }
         #expect(try apiCredit(.notTracked) == ["$200.00 grant"])
-        #expect(try apiCredit(.signedIn(identities: accountA)) == ["$200.00 grant"])
+        #expect(try apiCredit(.signedIn(identities: accountA, acceptedAfter: 4)) == ["$200.00 grant"])
         // Signed in again as another account, or not yet verified: the copy
         // from the earlier session is not drawn.
-        #expect(try apiCredit(.signedIn(identities: accountB)).isEmpty)
-        #expect(try apiCredit(.signedIn(identities: nil)).isEmpty)
+        #expect(try apiCredit(.signedIn(identities: accountB, acceptedAfter: 4)).isEmpty)
+        #expect(try apiCredit(.signedIn(identities: nil, acceptedAfter: 4)).isEmpty)
+        // The same account signed out and back in after this copy was read
+        // (observation 5): it is from the earlier session and is not drawn.
+        #expect(try apiCredit(.signedIn(identities: accountA, acceptedAfter: 5)).isEmpty)
         #expect(try apiCredit(.signedOut) == ["Signed out"])
     }
 
@@ -63,6 +66,7 @@ struct ClaudeAPICreditSignedOutTests {
             #"{"status":"linked","monthly_credit_usd":"200","next_grant_at":"2026-10-01T00:00:00Z"}"#.utf8),
             now: now))
         credit.webIdentities = identities
+        credit.observation = 5
         var snapshot = QuotaSnapshot(id: "claude", vendorId: .claude, displayName: "Claude",
             category: .aiSubscriptions, metric: .subscription(tierName: nil, renewalDate: nil),
             status: .measured(.none), resetsAt: nil, lastUpdated: now, auxiliaryInfo: nil)
