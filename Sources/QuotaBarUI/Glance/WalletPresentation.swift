@@ -140,7 +140,10 @@ struct WalletPresentation: Equatable, Sendable {
                 rows.append(Row(
                     id: "\(snapshot.id)#sub\(index)", vendor: snapshot.vendorId,
                     title: isBonus ? "Bonus Credit" : titled(Self.prefixed(e.title, with: provider)),
-                    tag: staleTag, figure: e.figure, spoken: e.spoken(stale: staleTag != nil)))
+                    tag: staleTag, figure: e.figure,
+                    // A published zero is an empty balance whichever row draws it.
+                    tone: Self.balanceTone(e.metric, basis: nil),
+                    spoken: e.spoken(stale: staleTag != nil)))
             }
             if let promo = p.monthlyPromo {
                 let remaining = snapshot.openAIMonthlyCredit.map {

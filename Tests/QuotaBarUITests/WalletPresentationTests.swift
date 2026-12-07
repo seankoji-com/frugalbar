@@ -317,6 +317,18 @@ struct WalletPresentationTests {
         #expect(openRouter.tone == .exhausted)
     }
 
+    @Test("a published zero credit count on the plan's credit line is red too")
+    func zeroSubscriptionCreditsAreRed() throws {
+        var snapshot = try #require(F.batchWithWallet.first { $0.vendorId == .openai })
+        // No saved grant, so the plan's credit line is the plain fallback row.
+        snapshot.apiCredits = [APICreditEntry(
+            id: "openai.api-credits", vendorId: .openai, label: "Usage credits",
+            metric: .credits(remaining: 0, unitName: "credits"))]
+        let rows = WalletPresentation(snapshots: [snapshot], now: now).rows
+        let bonus = try #require(rows.first { $0.figure?.hasPrefix("0 credits") == true })
+        #expect(bonus.tone == .exhausted)
+    }
+
     @Test("only a zero balance is red: money left stays normal, and a zero spend total is not a balance")
     func zeroBalanceToneIsRedOnlyForBalances() {
         func money(_ balance: Decimal) -> MetricType {

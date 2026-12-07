@@ -20,6 +20,9 @@ public struct APICreditEntryPresentation: Equatable, Sendable {
     public let detail: String?
     /// Where the figure came from, for the row's tooltip.
     public let source: String?
+    /// The vendor's own figure, so a caller can tell an empty balance from a full one
+    /// without reading it back out of `figure`.
+    public let metric: MetricType
     /// The whole entry in words, for a screen reader.
     public let spoken: String
 
@@ -41,6 +44,7 @@ public struct APICreditEntryPresentation: Equatable, Sendable {
         self.figure = Self.figure(for: entry.metric)
         self.detail = entry.detail
         self.source = entry.source
+        self.metric = entry.metric
         // `MetricRowPresentation.spoken` is the one spoken form: it words a
         // credit count as a count and money through `MoneyText.format`, the rule
         // every row now prints with, so this card's speech cannot drift from the

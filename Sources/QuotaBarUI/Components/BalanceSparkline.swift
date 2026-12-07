@@ -140,18 +140,25 @@ public struct BalanceSparklinePresentation: Equatable, Sendable {
         }
     }
 
+    /// A balance that went below zero is drawn on the floor, so the line cannot
+    /// show how far under it went. The words do: "-$5.00 low point, drawn at zero".
+    public func belowZeroNote(in unit: BalanceSeries.Unit) -> String? {
+        minValue < 0 ? "low point \(unit.format(minValue)), drawn at zero" : nil
+    }
+
     public func caption(in unit: BalanceSeries.Unit) -> String {
         let latest = unit.format(latestValue)
+        let below = belowZeroNote(in: unit).map { " · " + $0 } ?? ""
         guard !isFlat else {
-            return "Unchanged at \(latest) across \(sampleCount) readings"
+            return "Unchanged at \(latest) across \(sampleCount) readings\(below)"
         }
         switch Trend.of(change: change) {
         case .rose:
-            return "\(latest) · ▲ \(unit.format(change)) across \(sampleCount) readings"
+            return "\(latest) · ▲ \(unit.format(change)) across \(sampleCount) readings\(below)"
         case .fell:
-            return "\(latest) · ▼ \(unit.format(-change)) across \(sampleCount) readings"
+            return "\(latest) · ▼ \(unit.format(-change)) across \(sampleCount) readings\(below)"
         case .returned:
-            return "\(latest) · no net change across \(sampleCount) readings"
+            return "\(latest) · no net change across \(sampleCount) readings\(below)"
         }
     }
 }

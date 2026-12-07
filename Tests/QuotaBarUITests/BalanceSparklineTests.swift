@@ -58,6 +58,23 @@ struct BalanceSparklineTests {
         #expect(crossing.minValue == Decimal(string: "-1.00"))
     }
 
+    /// Both readings sit on the floor, so the strip cannot tell -$0.01 from -$5.00.
+    /// The caption can, and says the low point is drawn at zero.
+    @Test("a series that went below zero says how far, since the line cannot")
+    func belowZeroIsSaidInWords() throws {
+        let deeper = try #require(BalanceSparklinePresentation.make(from: [
+            point(0, "-0.01"), point(3600, "-5.00")]))
+        #expect(deeper.points.allSatisfy { $0.y == 0 })
+        #expect(deeper.caption(in: .currency(code: "USD"))
+                == "-$5.00 · ▼ $4.99 across 2 readings · low point -$5.00, drawn at zero")
+        #expect(deeper.belowZeroNote(in: .currency(code: "USD")) == "low point -$5.00, drawn at zero")
+        // A balance that never went below zero has nothing to add.
+        let healthy = try #require(BalanceSparklinePresentation.make(from: [
+            point(0, "4.00"), point(3600, "0.00")]))
+        #expect(healthy.belowZeroNote(in: .currency(code: "USD")) == nil)
+        #expect(!healthy.caption(in: .currency(code: "USD")).contains("low point"))
+    }
+
     /// The line is measured from zero, so a balance that is nearly empty sits near
     /// the floor, and one that fell by a tenth does not look drained.
     @Test("heights are a share of the highest figure, measured from zero")
