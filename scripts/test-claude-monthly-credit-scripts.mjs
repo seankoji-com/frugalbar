@@ -11,24 +11,23 @@ const payload = {
   status: 'linked', monthly_credit_usd: '12.34', next_grant_at: '2027-02-15T14:49:22Z',
   granted_total_usd: '999', private_account_field: 'excluded',
 };
-// A controlled document clock: every reading is later than the one before.
-let tick = 0;
-const clock = { timeOrigin: 1_800_000_000_000, now: () => ++tick };
-// Every definitive account answer must carry a finite arrival time from that
-// clock; compare the rest.
+// Every definitive account answer must carry its place in the page: the
+// document and a positive whole sequence number. Compare the rest.
 const timed = value => {
   if (!value || typeof value !== 'object') return value;
   if (!('signedOut' in value) && !('uuid' in value)) return value;
-  assert.ok(Number.isFinite(value.at) && value.at > clock.timeOrigin, 'definitive answer without its arrival time');
+  assert.ok(value.at && Number.isFinite(value.at.doc) && Number.isInteger(value.at.seq) && value.at.seq > 0,
+    'definitive answer without its place in the page');
   const { at, ...rest } = value;
   return rest;
 };
 const messages = [];
+// One page: the observer and both scripts share its evidence sequence.
 const window = {
   fetch: async response => response,
   webkit: { messageHandlers: { monthlyCredit: { postMessage: body => messages.push(body) } } },
 };
-vm.runInNewContext(observer, { window, URL, performance: clock });
+vm.runInNewContext(observer, { window, URL });
 const response = (url, ok = true) => ({
   url, ok, clone: () => ({ json: async () => payload }), headers: { get: () => '600' },
 });
@@ -39,8 +38,9 @@ assert.equal(messages[0].generation, 'test-generation');
 assert.equal(JSON.parse(messages[0].payload).monthly_credit_usd, '12.34');
 assert.equal('private_account_field' in JSON.parse(messages[0].payload), false);
 assert.equal('granted_total_usd' in JSON.parse(messages[0].payload), false);
-// The billing answer carries its arrival time on the document clock.
-assert.ok(Number(messages[0].at) > clock.timeOrigin);
+// The billing answer carries its place in the page's sequence.
+assert.ok(Number.isFinite(Number(messages[0].doc)));
+assert.equal(messages[0].seq, '1');
 for (const url of [
   endpoint.replace('claude.ai', 'other.test'),
   endpoint.replace('/link-state', '/other'),
@@ -55,7 +55,7 @@ await window.fetch(response(endpoint), { credentials: 'same-origin', frugalbarOw
 assert.equal(messages.length, 2);
 
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-const run = new AsyncFunction('fetch', 'query', 'AbortController', 'setTimeout', 'clearTimeout', 'performance', refresh);
+const run = new AsyncFunction('fetch', 'query', 'AbortController', 'setTimeout', 'clearTimeout', 'window', refresh);
 let timer, cleared;
 const setTimer = (callback, milliseconds) => {
   assert.equal(milliseconds, 4000);
@@ -74,12 +74,15 @@ const stub = (billing = () => ({ ok: true, json: async () => payload }),
   options.push(opts);
   return url === '/api/account' ? who(calls.length) : billing();
 };
-const result = JSON.parse(await run(stub(), '/fixture', AbortController, setTimer, clearTimer, clock));
+const result = JSON.parse(await run(stub(), '/fixture', AbortController, setTimer, clearTimer, window));
 assert.deepEqual(calls, ['/api/account', '/fixture', '/api/account']);
 assert.deepEqual(timed(result.before), { uuid: accountUUID });
 assert.deepEqual(timed(result.after), { uuid: accountUUID });
-// Each answer is stamped when it arrived: the second read is the later one.
-assert.ok(result.after.at > result.before.at);
+// Both account answers take later places in the same sequence as the billing
+// answer the observer stamped above: one page, one order.
+assert.equal(result.before.at.doc, Number(messages[0].doc));
+assert.ok(result.before.at.seq > Number(messages[0].seq));
+assert.equal(result.after.at.seq, result.before.at.seq + 1);
 // The account crosses as its UUID only: no email or name.
 assert.equal(JSON.stringify(result).includes('private@example.test'), false);
 assert.equal(result.billing.monthly_credit_usd, '12.34');
@@ -93,12 +96,12 @@ assert.equal(cleared, true);
 // HTTP failure never forwards an error body as entitlement data.
 calls.length = 0;
 const failure = JSON.parse(await run(stub(() => ({ ok: false, headers: { get: () => '600' } })),
-  '/fixture', AbortController, setTimer, clearTimer, clock));
+  '/fixture', AbortController, setTimer, clearTimer, window));
 assert.deepEqual(failure.billing, { _retryAfter: '600' });
 // A signed-out session reports it, and a failed account read is null, never a guess.
 calls.length = 0;
 const signedOut = JSON.parse(await run(stub(undefined, n => n === 1
-  ? { ok: false, status: 401 } : { ok: false, status: 500 }), '/fixture', AbortController, setTimer, clearTimer, clock));
+  ? { ok: false, status: 401 } : { ok: false, status: 500 }), '/fixture', AbortController, setTimer, clearTimer, window));
 assert.deepEqual(timed(signedOut.before), { signedOut: true });
 assert.equal(signedOut.after, null);
 // A 403 is a sign-out only when claude.ai's own error says the session is not
@@ -118,18 +121,18 @@ for (const [answer, expected] of [
   [{ ok: false, status: 403, headers: { get: () => 'text/html' }, json: async () => { throw new SyntaxError('html'); } }, null],
 ]) {
   calls.length = 0;
-  const bracket = JSON.parse(await run(stub(undefined, () => answer), '/fixture', AbortController, setTimer, clearTimer, clock));
+  const bracket = JSON.parse(await run(stub(undefined, () => answer), '/fixture', AbortController, setTimer, clearTimer, window));
   assert.deepEqual(timed(bracket.before), expected);
 }
 
 // The account check run when the page never published a billing query.
 const accountSource = source.match(/private static let accountQuery = #"""([\s\S]*?)"""#/)[1];
-const check = new AsyncFunction('fetch', 'AbortController', 'setTimeout', 'clearTimeout', 'performance', accountSource);
+const check = new AsyncFunction('fetch', 'AbortController', 'setTimeout', 'clearTimeout', 'window', accountSource);
 const checkWith = async answer => {
   const seen = [];
   cleared = false;
   const text = await check(async (url, opts) => { seen.push([url, opts]); return answer(); },
-    AbortController, setTimer, clearTimer, clock);
+    AbortController, setTimer, clearTimer, window);
   assert.deepEqual(seen.map(([url]) => url), ['/api/account']);
   assert.equal(seen[0][1].credentials, 'same-origin');
   assert.equal(cleared, true);
@@ -154,7 +157,7 @@ for (const billing of [
 ]) {
   cleared = false;
   calls.length = 0;
-  const thrown = JSON.parse(await run(stub(billing), '/fixture', AbortController, setTimer, clearTimer, clock));
+  const thrown = JSON.parse(await run(stub(billing), '/fixture', AbortController, setTimer, clearTimer, window));
   assert.deepEqual(thrown.billing, { _failed: true });
   assert.equal(cleared, true);
 }

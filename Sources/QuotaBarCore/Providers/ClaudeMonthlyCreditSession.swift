@@ -111,10 +111,12 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
         // A confirmed sign-out is re-checked on its own cadence, ahead of the
         // billing throttle and any billing Retry-After: after a sign-in in
         // Settings, the account answer is what clears the line.
-        if state.accountCheckDue(now: now), pendingRead == nil, !webView.isLoading,
-           webView.url?.scheme == "https", webView.url?.host == "claude.ai" {
+        if state.signedOut == true, state.accountCheckAllowed(now: now), pendingRead == nil,
+           !webView.isLoading, webView.url?.scheme == "https", webView.url?.host == "claude.ai" {
             state.noteAccountCheck(at: now)
-            await checkAccount(startedAt: now)
+            // Disconnected, reconnected or cancelled while it ran: this read
+            // must not go on to start another request.
+            guard await checkAccount() else { return nil }
         }
         if let retryNotBefore = state.retryNotBefore, now < retryNotBefore { return state.credit }
         // A credit the page fetched on its own carries no verified account;
@@ -127,13 +129,13 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
                 // Loading is not a read: the next poll asks who is signed in.
                 webView.load(URLRequest(url: URL(string: "https://claude.ai/settings/billing")!))
             } else if webView.url?.scheme == "https", webView.url?.host == "claude.ai", !webView.isLoading,
-                      state.accountCheckedAt != now {
+                      state.accountCheckAllowed(now: now) {
                 // An ended session lands on claude.ai's sign-in page, whose
                 // billing component never runs, so nothing else would say why
-                // the line is missing.
+                // the line is missing. One cadence gates both account checks.
                 state.attemptedAt = now
                 state.noteAccountCheck(at: now)
-                await checkAccount(startedAt: now)
+                guard await checkAccount() else { return nil }
             }
             return state.credit
         }
@@ -163,7 +165,9 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
         return state.credit
     }
 
-    private func checkAccount(startedAt: Date) async {
+    /// False when the connection was disabled, replaced or the task cancelled
+    /// while the check ran; the caller then stops rather than read on.
+    private func checkAccount() async -> Bool {
         let generation = state.generation
         let evaluation = ClaudeMonthlyCreditEvaluation()
         pendingRead = evaluation
@@ -176,8 +180,9 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
                 Task { @MainActor in complete(text) }
             }
         }
-        guard !Task.isCancelled, isEnabled, state.generation == generation else { return }
-        state.recordAccountCheck(text, now: startedAt)
+        guard !Task.isCancelled, isEnabled, state.generation == generation else { return false }
+        state.recordAccountCheck(text)
+        return true
     }
 
     /// The signed-in account alone, projected to its UUID; `{signedOut:true}`
@@ -185,14 +190,22 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
     /// 401, or a 403 whose JSON error is an `authentication_error` or names
     /// `account_session_invalid`. A firewall page, a malformed body, another
     /// denial or a failed request is no answer. A definitive answer carries
-    /// `at`, when it arrived (ms since 1970), so the session can order it
-    /// against billing observations that landed while it was in flight.
+    /// `at`, its place among this page's answers (`SignInStamp`), so the
+    /// session can order it against billing observations that landed while it
+    /// was in flight.
     private static let accountQuery = #"""
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4000);
+    // One sequence per document, shared with the billing observer: the order
+    // answers landed in this page, which no clock change can reverse.
+    const stamp = () => {
+      const s = window.__frugalbarEvidence || (window.__frugalbarEvidence = {doc: Date.now(), seq: 0});
+      s.seq += 1;
+      return {doc: s.doc, seq: s.seq};
+    };
     try {
       const r = await fetch('/api/account', {credentials: 'same-origin', signal: controller.signal});
-      const at = performance.timeOrigin + performance.now();
+      const at = stamp();
       if (r.status === 401) return JSON.stringify({signedOut: true, at});
       if (r.status === 403) {
         let e = null;
@@ -219,12 +232,18 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
     private static let refreshQuery = #"""
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4000);
+    // One sequence per document, shared with the billing observer.
+    const stamp = () => {
+      const s = window.__frugalbarEvidence || (window.__frugalbarEvidence = {doc: Date.now(), seq: 0});
+      s.seq += 1;
+      return {doc: s.doc, seq: s.seq};
+    };
     const who = async () => {
       try {
         const r = await fetch('/api/account', {credentials: 'same-origin', signal: controller.signal});
-        // When the answer arrived, so the session can order it against a
-        // billing observation that landed during this read.
-        const at = performance.timeOrigin + performance.now();
+        // Where this answer landed among the page's answers, so the session
+        // can order it against a billing observation during this read.
+        const at = stamp();
         if (r.status === 401) return {signedOut: true, at};
         if (r.status === 403) {
           // Only claude.ai's own "not authenticated" error is a sign-out.
@@ -272,11 +291,10 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.queryItems?.contains(where: { $0.name == "include_candidates" && $0.value == "false" }) == true,
               let text = body["payload"] else { return }
-        // The page's own arrival time orders this answer against account
-        // answers; delivery through the bridge can lag it.
-        let arrived = body["at"].flatMap(Double.init).flatMap { $0.isFinite ? $0 : nil }
-            .map { Date(timeIntervalSince1970: $0 / 1000) }
-        state.observe(text: text, query: path, retryAfter: body["retryAfter"], now: Date(), arrivedAt: arrived)
+        // The page's own sequence orders this answer against account answers;
+        // delivery through the bridge can lag it.
+        state.observe(text: text, query: path, retryAfter: body["retryAfter"], now: Date(),
+                      stamp: SignInStamp(document: body["doc"], sequence: body["seq"]))
     }
 
     private static let observer = #"""
@@ -285,19 +303,22 @@ public final class ClaudeMonthlyCreditSession: NSObject, WKScriptMessageHandler 
       const original = window.fetch;
       window.fetch = async function(...args) {
         const response = await original.apply(this, args);
-        // When the billing answer arrived, on the same document clock as the
-        // account answers, so a slow message bridge cannot reorder them.
-        const at = performance.timeOrigin + performance.now();
         if (args[1] && args[1].frugalbarOwnRead === true) return response;
         try {
           const u = new URL(response.url);
           if (u.origin === 'https://claude.ai' && u.pathname === '/api/quirky-lollipop/link-state'
               && u.searchParams.get('include_candidates') === 'false') {
             if (response.ok) {
+              // Where the billing answer landed among the page's answers,
+              // taken before reading its body, so a slow bridge cannot
+              // reorder it against an account answer.
+              const s = window.__frugalbarEvidence || (window.__frugalbarEvidence = {doc: Date.now(), seq: 0});
+              s.seq += 1;
+              const doc = String(s.doc), seq = String(s.seq);
               const p = await response.clone().json();
               const payload = JSON.stringify({status: p.status, monthly_credit_usd: p.monthly_credit_usd,
                 next_grant_at: p.next_grant_at, grant_due: p.grant_due, grants_held_reason: p.grants_held_reason});
-              window.webkit.messageHandlers.monthlyCredit.postMessage({generation, query: u.pathname + u.search, payload, at: String(at)});
+              window.webkit.messageHandlers.monthlyCredit.postMessage({generation, query: u.pathname + u.search, payload, doc, seq});
             } else {
               window.webkit.messageHandlers.monthlyCredit.postMessage({generation, query: u.pathname + u.search, payload: '{"_failed":true}', retryAfter: response.headers.get('Retry-After') || ''});
             }
@@ -330,59 +351,62 @@ struct ClaudeMonthlyCreditSessionState {
     /// a sign-out.
     private(set) var signedOut: Bool?
 
-    /// When the answer behind `signedOut` arrived. Answers are ordered by
-    /// arrival, not by when their callbacks ran: a read can finish after a
-    /// billing observation that landed while it was in flight, and either of
-    /// its account answers may be the older one.
-    private(set) var signInEvidenceAt: Date?
+    /// Where the answer behind `signedOut` landed in the page (`SignInStamp`).
+    /// Answers are ordered by the page's own sequence, never by when their
+    /// callbacks ran or their messages reached Swift, and never by a clock: a
+    /// read can finish after a billing observation that landed while it was in
+    /// flight, either of its account answers may be the older one, and WebKit
+    /// recomputes `performance.timeOrigin` from a wall clock that can step back.
+    private(set) var signInEvidence: SignInStamp?
 
-    /// When the last standalone account check ran. While signed out the
-    /// session asks again at most once a minute on its own cadence, so a
-    /// sign-in in Settings clears "Signed out" even while billing reads are
-    /// throttled or backing off (the account endpoint is not the billing one).
+    /// When the last account check ran. One cadence gates both checks: while
+    /// signed out the session asks again at most once a minute, so a sign-in
+    /// in Settings clears "Signed out" even while billing reads are throttled
+    /// or backing off (the account endpoint is not the billing one).
     private(set) var accountCheckedAt: Date?
 
-    func accountCheckDue(now: Date) -> Bool {
-        guard signedOut == true else { return false }
-        return accountCheckedAt.map { now.timeIntervalSince($0) >= 60 } ?? true
+    func accountCheckAllowed(now: Date) -> Bool {
+        accountCheckedAt.map { now.timeIntervalSince($0) >= 60 } ?? true
     }
+
+    /// A confirmed sign-out whose re-check is allowed now.
+    func accountCheckDue(now: Date) -> Bool { signedOut == true && accountCheckAllowed(now: now) }
 
     mutating func noteAccountCheck(at now: Date) { accountCheckedAt = now }
 
     /// `accountQuery`'s answer when the page never published a billing query
-    /// (after a relaunch with an ended session it never does). `now` is when
-    /// the check began, the time of an answer that carries none.
-    mutating func recordAccountCheck(_ text: String?, now: Date) {
+    /// (after a relaunch with an ended session it never does).
+    mutating func recordAccountCheck(_ text: String?) {
         let read = text?.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) }
-        recordSignIn(reads: [read], started: now)
+        recordSignIn(reads: [read])
     }
 
-    /// `reads` in the order they were made; the newest definitive one decides,
-    /// timed by its own `at` (ms since 1970) or else by `started`.
-    private mutating func recordSignIn(reads: [Any?], started: Date) {
-        for read in reads.reversed() {
-            let at = ((read as? [String: Any])?["at"] as? Double).flatMap { $0.isFinite ? $0 : nil }
-                .map { Date(timeIntervalSince1970: $0 / 1000) } ?? started
-            if (read as? [String: Any])?["signedOut"] as? Bool == true {
-                recordSignIn(true, at: at); return
-            }
-            if Self.account(read) != nil {
-                recordSignIn(false, at: at); return
-            }
+    /// The newest definitive answer among `reads` decides. An answer without a
+    /// stamp has no place in the page's order and is left out: ordering it by
+    /// a Swift clock would mix two clocks.
+    private mutating func recordSignIn(reads: [Any?]) {
+        var newest: (out: Bool, stamp: SignInStamp)?
+        for read in reads {
+            guard let object = read as? [String: Any], let stamp = SignInStamp(object["at"]) else { continue }
+            let out: Bool
+            if object["signedOut"] as? Bool == true { out = true }
+            else if Self.account(read) != nil { out = false }
+            else { continue }
+            if newest.map({ stamp > $0.stamp }) ?? true { newest = (out, stamp) }
         }
+        if let newest { recordSignIn(newest.out, at: newest.stamp) }
     }
 
-    /// An answer older than the one already recorded changes nothing. Two
-    /// answers can share an arrival time (the page clock may be coarsened to a
-    /// millisecond), and then which is newer is unknown: the sign-out wins, so
-    /// the outcome never depends on callback order and an unknown never reads
-    /// as a healthy sign-in. The once-a-minute account check clears it if the
-    /// session is in fact signed in.
-    private mutating func recordSignIn(_ out: Bool, at: Date) {
-        if let signInEvidenceAt, at < signInEvidenceAt { return }
-        if let signInEvidenceAt, at == signInEvidenceAt, !out, signedOut == true { return }
+    /// An answer older than the one already recorded changes nothing. The
+    /// page's sequence never repeats within a document; should two answers
+    /// still share a place, the sign-out wins, so the outcome never depends on
+    /// callback order and an unknown never reads as a healthy sign-in. The
+    /// once-a-minute account check clears it if the session is signed in.
+    private mutating func recordSignIn(_ out: Bool, at stamp: SignInStamp) {
+        if let signInEvidence, stamp < signInEvidence { return }
+        if let signInEvidence, stamp == signInEvidence, !out, signedOut == true { return }
         signedOut = out
-        signInEvidenceAt = at
+        signInEvidence = stamp
     }
 
     /// The identity of the credit on screen: its verified account paired with
@@ -417,10 +441,9 @@ struct ClaudeMonthlyCreditSessionState {
 
     /// The page's own billing fetch. Nothing says who was signed in when it
     /// ran, so a credit it replaces is unattributed until verified.
-    /// `arrivedAt` is the page's own time for the answer (the same document
-    /// clock the account answers carry); `now`, when it reached Swift, stands
-    /// in only when the page sent none.
-    mutating func observe(text: String, query: String, retryAfter: String?, now: Date, arrivedAt: Date? = nil) {
+    /// `stamp` is where the answer landed among the page's answers; without
+    /// one it is no sign-in evidence.
+    mutating func observe(text: String, query: String, retryAfter: String?, now: Date, stamp: SignInStamp? = nil) {
         if self.query != query { credit = nil; verifiedAccount = nil }
         self.query = query
         attemptedAt = now
@@ -431,7 +454,7 @@ struct ClaudeMonthlyCreditSessionState {
             // Only a decoded linked entitlement is evidence of a sign-in: an
             // empty body or an unrecognised status ("error") is not. Any other
             // signed-in state reaches the bracketed read's account answers.
-            if credit != nil { recordSignIn(false, at: arrivedAt ?? now) }
+            if credit != nil, let stamp { recordSignIn(false, at: stamp) }
         }
     }
 
@@ -461,10 +484,10 @@ struct ClaudeMonthlyCreditSessionState {
             // later read happened to succeed.
             verifiedAccount = nil
         }
-        // Each account answer is timed by its own arrival, so a billing
+        // Each account answer is placed by its own stamp, so a billing
         // observation that landed during this read outranks only the answers
         // that came before it.
-        recordSignIn(reads: [envelope?["before"], envelope?["after"]], started: now)
+        recordSignIn(reads: [envelope?["before"], envelope?["after"]])
         verificationPending = false
     }
 
@@ -505,6 +528,41 @@ struct ClaudeMonthlyCreditSessionState {
             credit?.refreshFailed = true
             return false
         }
+    }
+}
+
+/// Where a sign-in answer landed among the answers the claude.ai page
+/// produced: the document it came from (that document's first wall-clock
+/// reading, so a later navigation is a later document) and its place in that
+/// document's own sequence, which the billing observer and the account
+/// scripts share (`window.__frugalbarEvidence`). A sequence cannot run
+/// backwards or repeat the way a clock reading can.
+struct SignInStamp: Comparable, Sendable {
+    let document: Double
+    let sequence: Int
+
+    init?(document: Double, sequence: Int) {
+        guard document.isFinite, sequence > 0 else { return nil }
+        self.document = document
+        self.sequence = sequence
+    }
+
+    /// From an account answer's `at` object: `{doc, seq}`.
+    init?(_ value: Any?) {
+        guard let object = value as? [String: Any],
+              let doc = (object["doc"] as? NSNumber)?.doubleValue,
+              let seq = object["seq"] as? NSNumber, seq.doubleValue == Double(seq.intValue) else { return nil }
+        self.init(document: doc, sequence: seq.intValue)
+    }
+
+    /// From the billing observer's message, which carries strings.
+    init?(document: String?, sequence: String?) {
+        guard let doc = document.flatMap(Double.init), let seq = sequence.flatMap(Int.init) else { return nil }
+        self.init(document: doc, sequence: seq)
+    }
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        lhs.document != rhs.document ? lhs.document < rhs.document : lhs.sequence < rhs.sequence
     }
 }
 
