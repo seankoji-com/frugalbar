@@ -96,6 +96,20 @@ public struct OpenAIMonthlyCredit: Sendable, Equatable {
         )
     }
 
+    /// True when the summary lists at least one grant and every one of them is
+    /// read in full and has nothing left. That is a measured zero across the
+    /// listed grants, and it says nothing about which of them is the monthly
+    /// benefit, so no grant is chosen. One grant that cannot be read in full
+    /// may still hold money, so it makes the answer false.
+    public static func allGrantsUsed(in data: Data) -> Bool {
+        guard let root = try? JSONSerialization.jsonObject(with: data),
+              let summary = summaryObject(root) else { return false }
+        let published = grantObjects(summary)
+        guard !published.isEmpty else { return false }
+        let grants = published.compactMap { Grant(json: $0) }
+        return grants.count == published.count && grants.allSatisfy { $0.remaining == 0 }
+    }
+
     // MARK: - Shape tolerance
 
     /// The summary is normally the root object; accept the one-object wrappers
@@ -169,6 +183,10 @@ public struct OpenAIMonthlyCredit: Sendable, Equatable {
             if let used {
                 guard used >= 0, !used.isNaN else { return nil }
                 remaining = Swift.max(grant - used, 0)
+                // Two published figures that disagree are not a reading of this grant:
+                // used 100 of 100 beside a published 25 remaining must not be taken
+                // as an empty grant, nor as a funded one.
+                if let publishedRemaining, publishedRemaining != remaining { return nil }
             } else if let publishedRemaining {
                 guard publishedRemaining >= 0, !publishedRemaining.isNaN else { return nil }
                 remaining = publishedRemaining
@@ -210,7 +228,10 @@ public struct OpenAIMonthlyCredit: Sendable, Equatable {
                 }
                 if let text = json[key] as? String {
                     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if let value = Decimal(string: trimmed, locale: Locale(identifier: "en_US_POSIX")),
+                    // `Decimal(string:)` reads a prefix, so "100oops" would be 100. Only
+                    // a string that is entirely a number is a figure.
+                    if trimmed.range(of: #"^-?[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil,
+                       let value = Decimal(string: trimmed, locale: Locale(identifier: "en_US_POSIX")),
                        !value.isNaN {
                         return value
                     }

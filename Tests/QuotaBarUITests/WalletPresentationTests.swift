@@ -108,6 +108,29 @@ struct WalletPresentationTests {
         #expect(row.meter == nil)
     }
 
+    @Test("when every listed grant is used up, the row says $0.00 left in red and picks no grant")
+    func everyOpenAIGrantUsed() throws {
+        var snapshot = try #require(F.batchWithWallet.first { $0.vendorId == .openai })
+        snapshot.apiCredits = []
+        snapshot.openAIMonthlyCredit = nil
+        snapshot.openAIMonthlyCreditStatus = .grantsSpent
+        let glance = GlancePresentation(snapshots: [snapshot], now: now)
+        let row = try #require(WalletPresentation(snapshots: glance.walletSnapshots, now: now)
+            .rows.first { $0.title == "ChatGPT API" })
+        #expect(row.figure == "$0.00 left" && row.figureRole == "left")
+        #expect(row.tone == .exhausted)
+        #expect(row.meter == nil)
+        #expect(row.spoken.contains("All grants used"))
+        // The other statuses stay states of the connection, never a figure.
+        for other in [OpenAIMonthlyCreditStatus.noCurrentGrant, .awaitingBilling, .readFailed] {
+            snapshot.openAIMonthlyCreditStatus = other
+            let state = try #require(WalletPresentation(
+                snapshots: GlancePresentation(snapshots: [snapshot], now: now).walletSnapshots, now: now)
+                .rows.first { $0.title == "ChatGPT API" })
+            #expect(state.figure == other.label && state.tone == .unknown && state.figureRole == nil)
+        }
+    }
+
     @Test("an exhausted current monthly grant shows the measured zero")
     func exhaustedOpenAIMonthlyGrant() throws {
         var snapshot = try #require(F.batchWithWallet.first { $0.vendorId == .openai })

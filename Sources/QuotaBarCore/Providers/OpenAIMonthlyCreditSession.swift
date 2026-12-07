@@ -3,12 +3,13 @@ import Observation
 import WebKit
 
 public enum OpenAIMonthlyCreditStatus: Sendable, Equatable {
-    case awaitingBilling, noCurrentGrant, readFailed
+    case awaitingBilling, noCurrentGrant, grantsSpent, readFailed
 
     public var label: String {
         switch self {
         case .awaitingBilling: "Waiting for billing"
         case .noCurrentGrant: "No current monthly grant"
+        case .grantsSpent: "All grants used"
         case .readFailed: "Billing read failed"
         }
     }
@@ -17,6 +18,7 @@ public enum OpenAIMonthlyCreditStatus: Sendable, Equatable {
         switch self {
         case .awaitingBilling: "Sign in and open Credit grants for the organisation that receives the monthly API benefit."
         case .noCurrentGrant: "No current monthly API grant matched the selected billing organisation. Check the organisation in Credit grants."
+        case .grantsSpent: "Every credit grant listed for the selected billing organisation is used up, so $0.00 is left. Check the organisation in Credit grants if you expected a monthly grant."
         case .readFailed: "Open the billing connection and reload Credit grants to check the sign-in."
         }
     }
@@ -258,11 +260,15 @@ struct OpenAIMonthlyCreditSessionState {
     var expectedPeriodEnd: Date?
     var lastPayload: String?
     private var didFail = false
+    /// The last valid summary listed grants and every one was used up. Cleared by
+    /// any later summary that does not say so.
+    private var grantsSpent = false
 
     var status: OpenAIMonthlyCreditStatus? {
         guard credit == nil else { return nil }
         if didFail { return .readFailed }
-        return hasObserved ? .noCurrentGrant : .awaitingBilling
+        guard hasObserved else { return .awaitingBilling }
+        return grantsSpent ? .grantsSpent : .noCurrentGrant
     }
 
     mutating func reset() { self = Self() }
@@ -292,7 +298,9 @@ struct OpenAIMonthlyCreditSessionState {
         guard let value else { return }
         guard expectedPeriodEnd != value else { return }
         expectedPeriodEnd = value
-        if let lastPayload { apply(payload: lastPayload, now: Date()) }
+        // A replay is not a new billing response: it cannot make a failed refresh
+        // current again, so it leaves the failure in place.
+        if let lastPayload { apply(payload: lastPayload, now: Date(), isReplay: true) }
     }
 
     mutating func observe(payload: String, now: Date) {
@@ -312,7 +320,7 @@ struct OpenAIMonthlyCreditSessionState {
         apply(payload: payload, now: now)
     }
 
-    private mutating func apply(payload: String, now: Date) {
+    private mutating func apply(payload: String, now: Date, isReplay: Bool = false) {
         guard let data = payload.data(using: .utf8) else {
             markRefreshFailed()
             return
@@ -323,7 +331,10 @@ struct OpenAIMonthlyCreditSessionState {
             // vendor no longer publishes.
             credit = try OpenAIMonthlyCredit.decode(data, now: now,
                 expectedPeriodEnd: expectedPeriodEnd)
-            didFail = false
+            grantsSpent = credit == nil && OpenAIMonthlyCredit.allGrantsUsed(in: data)
+            if !isReplay { didFail = false }
+            // A replay under a failed refresh keeps the credit it finds marked stale.
+            if isReplay && didFail { credit?.refreshFailed = true }
         } catch {
             markRefreshFailed()
         }
