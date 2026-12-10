@@ -56,6 +56,78 @@ struct ClaudeConsoleWalletTests {
         #expect(WalletPresentation(snapshots: [], now: now, consoleFailure: .signInRequired).rows.isEmpty)
     }
 
+    private func claudeSnapshot(grantAmount: Decimal = 200, nextGrantAt: Date? = nil) -> QuotaSnapshot {
+        var snapshot = QuotaSnapshot(
+            id: "claude", vendorId: .claude, displayName: "Claude", category: .aiSubscriptions,
+            metric: .subscription(tierName: nil, renewalDate: nil), status: .measured(.none),
+            resetsAt: nil, lastUpdated: now, auxiliaryInfo: nil)
+        snapshot.monthlyAPICredit = ClaudeMonthlyCredit(amountUSD: grantAmount, nextGrantAt: nextGrantAt, measuredAt: now)
+        return snapshot
+    }
+
+    /// The monthly entitlement and the pinned Console balance are one Wallet
+    /// line (owner, 10 Dec 2026): the balance is the figure, the entitlement sits
+    /// under the name, and the meter stays elapsed billing time.
+    @Test func monthlyGrantAndConsoleBalanceShareOneLine() throws {
+        let dated = claudeSnapshot(nextGrantAt: now.addingTimeInterval(5 * 86_400))
+        let merged = WalletPresentation(snapshots: [dated], now: now, console: try readCredit(amount: 0, grant: false))
+        #expect(merged.rows.count == 1)
+        let row = try #require(merged.rows.first)
+        #expect(row.title == "API Credit")
+        #expect(row.figure == "$0.00" && row.figureRole == "balance" && row.tone == .exhausted)
+        #expect(row.detail == "$200.00 monthly grant")
+        #expect(row.snapshotID == "claude" && row.tag == nil)
+        // Neither "grant" nor "unavailable" is left to contradict the balance.
+        #expect(row.spoken.contains("Example API") && row.spoken.contains("$0.00"))
+        #expect(row.spoken.contains("$200.00 monthly API grant"))
+        #expect(!row.spoken.contains("unavailable"))
+        guard case .elapsed? = row.meter else { Issue.record("The merged line lost its elapsed meter"); return }
+
+        // A positive balance is an ordinary figure, an overdrawn one is signed and red.
+        let funded = WalletPresentation(snapshots: [dated], now: now, console: try readCredit(amount: 17840, grant: false))
+        #expect(funded.rows.first?.figure == "$178.40" && funded.rows.first?.tone == .normal)
+        let overdrawn = WalletPresentation(snapshots: [dated], now: now, console: try readCredit(amount: -150, grant: false))
+        #expect(overdrawn.rows.first?.tone == .negative)
+    }
+
+    @Test func mergedLineKeepsTheMeasuredGrantAndSaysWhenEitherReadFailed() throws {
+        let snapshot = claudeSnapshot()
+        // A current Console grant is a measured figure of its own and stays a line.
+        let withGrant = WalletPresentation(snapshots: [snapshot], now: now, console: try readCredit(amount: 17840))
+        #expect(withGrant.rows.map(\.id) == ["claude#console", "claude.console.subscription-grant"])
+        #expect(withGrant.rows.map(\.figure) == ["$178.40", "$83.40 left"])
+
+        // The Console read failing keeps its last figure and tags the merged line.
+        let stale = WalletPresentation(snapshots: [snapshot], now: now,
+                                       console: try readCredit(amount: 0, grant: false), consoleFailure: .offline)
+        #expect(stale.rows.count == 1 && stale.rows.first?.tag == "last reading")
+        #expect(stale.rows.first?.spoken.contains("Could not reach") == true)
+    }
+
+    /// With no Console figure there is nothing to merge: the entitlement keeps
+    /// its own line, and a Console failure keeps its own (the remedy has to be
+    /// drawn somewhere).
+    @Test func withoutAConsoleReadingTheEntitlementKeepsItsOwnLine() throws {
+        let snapshot = claudeSnapshot()
+        let alone = WalletPresentation(snapshots: [snapshot], now: now)
+        #expect(alone.rows.map(\.figure) == ["$200.00 grant"])
+        #expect(alone.rows.first?.detail == nil)
+        let failed = WalletPresentation(snapshots: [snapshot], now: now, consoleOrganization: organization,
+                                        consoleFailure: .signInRequired)
+        #expect(failed.rows.count == 2)
+        #expect(failed.rows.first?.figure == "$200.00 grant")
+        #expect(failed.rows.last?.figure == nil && failed.rows.last?.detail?.contains("sign in again") == true)
+    }
+
+    /// A confirmed claude.ai sign-out draws no entitlement, so there is nothing
+    /// to merge the balance into: it keeps its own line beside the signed-out one.
+    @Test func signedOutBillingSessionLeavesTheBalanceOnItsOwnLine() throws {
+        let wallet = WalletPresentation(snapshots: [claudeSnapshot()], now: now,
+                                        console: try readCredit(amount: 0, grant: false), claudeWeb: .signedOut)
+        #expect(wallet.rows.map(\.id) == ["claude.monthly-credit.signed-out", "claude.console.balance"])
+        #expect(wallet.rows.map(\.figure) == ["Signed out", "$0.00"])
+    }
+
     @Test func nativeWalletAndSettingsFixtures() async throws {
         let full = WalletPresentation(snapshots: [], now: now, console: try readCredit(amount: 17840))
         let zero = WalletPresentation(snapshots: [], now: now, console: try readCredit(amount: 0, grant: false),

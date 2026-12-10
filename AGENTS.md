@@ -970,6 +970,18 @@ separate readings from the signed-in Console. `ClaudeConsoleCredit` retains
 current grants with a published zero. The grant meter uses the original and
 remaining amounts and places an even-use marker only with valid grant and
 expiry dates.
+When a Console balance reading is also present, the two are one line (owner,
+10 Dec 2026): `WalletPresentation` draws the pinned Console organisation's
+total balance as the line's figure (role "balance", red at zero), keeps the
+entitlement as "$200.00 monthly grant" under the name, and keeps the elapsed
+meter. That pairing is the owner's choice, not a proven join: the entitlement
+is keyed by claude.ai's `organization_uuid` and the balance by a Console
+organisation the owner pinned, and nothing in either payload says they are one
+organisation. Do not describe the merge as verified. With no balance reading
+(or only a Console failure) the entitlement keeps its own "grant" line and the
+failure keeps its own line; a current Console subscription grant stays a line
+of its own because it is a measured figure. The merged line is stale when
+either read failed.
 The Console and Google Benefits readers honour vendor backoff for their
 individual web sessions. Their Settings refresh controls show the wait while
 the popover can still refresh the other providers.
