@@ -30,7 +30,10 @@ struct ClaudeAPICreditSignedOutTests {
     @Test("A confirmed sign-out replaces a cached claude.ai credit; the Console's lines stay")
     func signedOutOutranksCachedCredit() throws {
         let signedIn = WalletPresentation(snapshots: [try snapshot()], now: now, console: try console(remaining: 0))
-        #expect(signedIn.rows.filter { $0.title == "API Credit" }.map(\.figure) == ["$200.00 grant"])
+        // Signed in with a Console reading, the entitlement and the balance are
+        // one line: the balance is the figure and the balance line is not repeated.
+        #expect(signedIn.rows.filter { $0.title == "API Credit" }.map(\.figure) == ["$0.00"])
+        #expect(!signedIn.rows.contains { $0.title.hasPrefix("Claude Console total balance") })
 
         let wallet = WalletPresentation(snapshots: [try snapshot()], now: now,
                                         console: try console(remaining: 0), claudeWeb: .signedOut)

@@ -30,6 +30,7 @@ public struct MonthlyCreditBarPresentation: Equatable, Sendable {
     public let periodLength: TimeInterval?
     public let isStale: Bool
     public let spoken: String
+    public let spokenAlongsideBalance: String
 
     public init(credit: ClaudeMonthlyCredit, now: Date, calendar: Calendar = .current) {
         self.title = "API Credit"
@@ -64,17 +65,22 @@ public struct MonthlyCreditBarPresentation: Equatable, Sendable {
         self.percentText = elapsed.map { "\(Int(($0 * 100).rounded()))%" }
         self.countdown = countdown
 
-        var parts = ["\(amount) monthly API grant", "remaining API credit unavailable"]
+        var detail: [String] = []
         if let percentText = self.percentText {
-            parts.append("\(percentText) of the billing month elapsed")
+            detail.append("\(percentText) of the billing month elapsed")
         }
         if let end = credit.nextGrantAt {
-            parts.append("next credit \(Self.dateText(end, calendar: calendar))")
+            detail.append("next credit \(Self.dateText(end, calendar: calendar))")
         }
         if credit.refreshFailed {
-            parts.append("stale monthly credit reading")
+            detail.append("stale monthly credit reading")
         }
-        self.spoken = parts.joined(separator: ", ")
+        self.spoken = (["\(amount) monthly API grant", "remaining API credit unavailable"] + detail)
+            .joined(separator: ", ")
+        // The same line without the "unavailable" note, for a row that also
+        // draws the Console balance: the entitlement still publishes no used
+        // or remaining figure, but the balance beside it is one.
+        self.spokenAlongsideBalance = (["\(amount) monthly API grant"] + detail).joined(separator: ", ")
     }
 
     /// A value-style formatter, so rebuilding the row on hover does not

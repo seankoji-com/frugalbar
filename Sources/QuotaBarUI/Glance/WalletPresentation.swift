@@ -71,6 +71,9 @@ struct WalletPresentation: Equatable, Sendable {
          consoleFailure: ClaudeConsoleFailure? = nil, claudeWeb: ClaudeWebStatus = .notTracked) {
         var rows: [Row] = []
         var geminiCreditAccounts: Set<String> = []
+        // Set once the Console balance has been drawn as the figure of Claude's
+        // monthly API credit line, so it is not drawn again as its own line.
+        var consoleBalanceMerged = false
         for snapshot in snapshots where snapshot.category != .developerLimits {
             // Every line this snapshot adds opens this snapshot's inspector.
             let firstRow = rows.count
@@ -190,19 +193,51 @@ struct WalletPresentation: Equatable, Sendable {
             // line below instead, and a copy cached before a sign-out or an
             // account change no longer matches and is not drawn.
             if Self.claudeWebVouches(claudeWeb, for: snapshot.monthlyAPICredit), let credit = p.monthlyCredit {
-                rows.append(Row(
-                    id: snapshot.id + "#console", vendor: snapshot.vendorId,
-                    title: credit.title,
-                    // The grant has its own billing read and freshness.
-                    tag: credit.isStale ? "last reading" : nil,
-                    figure: "\(credit.amountText) grant",
-                    figureRole: "grant",
-                    meter: credit.fraction.map {
-                        .elapsed(fraction: $0, countdown: credit.countdown,
-                                 resetsAt: credit.periodEnd, windowLength: credit.periodLength,
-                                 caption: credit.percentText.map { "\($0) elapsed" })
-                    },
-                    spoken: "\(titled(provider)), \(credit.spoken)", compactTitleAccount: account))
+                let meter: Meter? = credit.fraction.map {
+                    .elapsed(fraction: $0, countdown: credit.countdown,
+                             resetsAt: credit.periodEnd, windowLength: credit.periodLength,
+                             caption: credit.percentText.map { "\($0) elapsed" })
+                }
+                if let console, !consoleBalanceMerged {
+                    // One line for Claude's API credit (owner, 10 Dec 2026): the
+                    // pinned Console organisation's balance is the figure, and the
+                    // monthly entitlement it is read beside stays under the name
+                    // and on the elapsed-time meter. The two readings are not
+                    // proven to describe one organisation (the entitlement is
+                    // keyed by claude.ai's organisation, the balance by a Console
+                    // organisation the owner pinned), so this is the owner's
+                    // choice, not a join.
+                    consoleBalanceMerged = true
+                    let balance = console.money(console.balance)
+                    let name = console.organization.name.map { " · \($0)" } ?? ""
+                    let consoleStale = consoleFailure.map {
+                        ". Last Console reading \(console.measuredAt.formatted()). \($0.headline). \($0.remedy)"
+                    } ?? ""
+                    rows.append(Row(
+                        id: snapshot.id + "#console", vendor: snapshot.vendorId,
+                        title: credit.title,
+                        // Two reads feed this line; either one failing makes it a
+                        // carried-over reading.
+                        tag: credit.isStale || consoleFailure != nil ? "last reading" : nil,
+                        detail: "\(credit.amountText) monthly grant",
+                        figure: balance,
+                        figureRole: "balance",
+                        tone: console.balance < 0 ? .negative : (console.balance == 0 ? .exhausted : .normal),
+                        meter: meter,
+                        spoken: "\(titled(provider)) API credit. Claude Console total API credit balance\(name), "
+                            + "\(balance). \(credit.spokenAlongsideBalance)\(consoleStale)",
+                        compactTitleAccount: account))
+                } else {
+                    rows.append(Row(
+                        id: snapshot.id + "#console", vendor: snapshot.vendorId,
+                        title: credit.title,
+                        // The grant has its own billing read and freshness.
+                        tag: credit.isStale ? "last reading" : nil,
+                        figure: "\(credit.amountText) grant",
+                        figureRole: "grant",
+                        meter: meter,
+                        spoken: "\(titled(provider)), \(credit.spoken)", compactTitleAccount: account))
+                }
             }
             // Tickets ride the quota poll, so a failed poll carries them over:
             // their presence, count and expiry are the earlier poll's, and
@@ -268,7 +303,9 @@ struct WalletPresentation: Equatable, Sendable {
                             spoken: "Claude API credit: signed out of claude.ai. \(remedy)"))
         }
         if let console {
-            rows += Self.consoleRows(console, failure: consoleFailure, now: now)
+            var lines = Self.consoleRows(console, failure: consoleFailure, now: now)
+            if consoleBalanceMerged { lines.removeAll { $0.id == "claude.console.balance" } }
+            rows += lines
         } else if let consoleOrganization, let consoleFailure {
             let title = Self.consoleBalanceTitle(consoleOrganization)
             let message = "\(consoleFailure.headline). \(consoleFailure.remedy)"
