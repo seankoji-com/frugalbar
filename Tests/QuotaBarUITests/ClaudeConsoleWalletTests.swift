@@ -56,12 +56,15 @@ struct ClaudeConsoleWalletTests {
         #expect(WalletPresentation(snapshots: [], now: now, consoleFailure: .signInRequired).rows.isEmpty)
     }
 
-    private func claudeSnapshot(grantAmount: Decimal = 200, nextGrantAt: Date? = nil) -> QuotaSnapshot {
+    private func claudeSnapshot(grantAmount: Decimal = 200, nextGrantAt: Date? = nil,
+                                refreshFailed: Bool = false) -> QuotaSnapshot {
         var snapshot = QuotaSnapshot(
             id: "claude", vendorId: .claude, displayName: "Claude", category: .aiSubscriptions,
             metric: .subscription(tierName: nil, renewalDate: nil), status: .measured(.none),
             resetsAt: nil, lastUpdated: now, auxiliaryInfo: nil)
-        snapshot.monthlyAPICredit = ClaudeMonthlyCredit(amountUSD: grantAmount, nextGrantAt: nextGrantAt, measuredAt: now)
+        var credit = ClaudeMonthlyCredit(amountUSD: grantAmount, nextGrantAt: nextGrantAt, measuredAt: now)
+        credit.refreshFailed = refreshFailed
+        snapshot.monthlyAPICredit = credit
         return snapshot
     }
 
@@ -81,13 +84,18 @@ struct ClaudeConsoleWalletTests {
         #expect(row.spoken.contains("Example API") && row.spoken.contains("$0.00"))
         #expect(row.spoken.contains("$200.00 monthly API grant"))
         #expect(!row.spoken.contains("unavailable"))
-        guard case .elapsed? = row.meter else { Issue.record("The merged line lost its elapsed meter"); return }
+        // Five days from the next grant of a 28-31 day month: about 83% elapsed.
+        guard case .elapsed(let fraction, _, _, _, let caption)? = row.meter else {
+            Issue.record("The merged line lost its elapsed meter"); return
+        }
+        #expect(fraction > 0.8 && fraction < 0.86)
+        #expect(caption?.hasSuffix("elapsed") == true)
 
         // A positive balance is an ordinary figure, an overdrawn one is signed and red.
         let funded = WalletPresentation(snapshots: [dated], now: now, console: try readCredit(amount: 17840, grant: false))
         #expect(funded.rows.first?.figure == "$178.40" && funded.rows.first?.tone == .normal)
         let overdrawn = WalletPresentation(snapshots: [dated], now: now, console: try readCredit(amount: -150, grant: false))
-        #expect(overdrawn.rows.first?.tone == .negative)
+        #expect(overdrawn.rows.first?.tone == .negative && overdrawn.rows.first?.figure == "-$1.50")
     }
 
     @Test func mergedLineKeepsTheMeasuredGrantAndSaysWhenEitherReadFailed() throws {
@@ -102,6 +110,12 @@ struct ClaudeConsoleWalletTests {
                                        console: try readCredit(amount: 0, grant: false), consoleFailure: .offline)
         #expect(stale.rows.count == 1 && stale.rows.first?.tag == "last reading")
         #expect(stale.rows.first?.spoken.contains("Could not reach") == true)
+
+        // The entitlement's own read failing tags it too, with a fresh Console reading.
+        let staleGrant = WalletPresentation(snapshots: [claudeSnapshot(refreshFailed: true)], now: now,
+                                            console: try readCredit(amount: 0, grant: false))
+        #expect(staleGrant.rows.count == 1 && staleGrant.rows.first?.tag == "last reading")
+        #expect(staleGrant.rows.first?.spoken.contains("Could not reach") == false)
     }
 
     /// With no Console figure there is nothing to merge: the entitlement keeps
