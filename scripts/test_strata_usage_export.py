@@ -188,7 +188,38 @@ class StrataUsageExportTests(unittest.TestCase):
             self.assertEqual(live.read_bytes(), updated)
             self.assertEqual(list(root.glob(".strata-usage.json.*")), [])
 
-    def test_launch_agent_uses_a_durable_copy_and_runs_every_15_minutes(self):
+    def test_manual_refresh_reports_busy_export_without_fetching(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            exporter.fcntl, "flock", side_effect=BlockingIOError
+        ), patch.object(exporter, "fetch") as fetch, patch.object(exporter.sys, "stderr") as stderr:
+            sql = SCRIPT.with_name(exporter.SQL_NAME)
+            exporter.refresh(Path(folder), sql, scheduled=True)
+            stderr.write.assert_not_called()
+            exporter.refresh(Path(folder), sql)
+            stderr.write.assert_any_call("Another Strata export is running. This refresh was skipped.")
+            fetch.assert_not_called()
+
+    def test_scheduled_wake_retries_once_and_preserves_last_good_export(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            live = root / "strata-usage.json"
+            live.write_bytes(RAW)
+            sql = SCRIPT.with_name(exporter.SQL_NAME)
+            offline = RuntimeError("offline")
+            updated = RAW.replace(b"6000", b"7000")
+            with patch.object(exporter.time, "sleep") as sleep, patch.object(
+                exporter, "fetch", side_effect=[offline, offline, offline, updated]
+            ) as fetch:
+                with self.assertRaisesRegex(RuntimeError, "offline"):
+                    exporter.refresh(root, sql, scheduled=True)
+                self.assertEqual(fetch.call_count, 2)
+                sleep.assert_called_once_with(60)
+                self.assertEqual(live.read_bytes(), RAW)
+                exporter.refresh(root, sql, scheduled=True)
+                self.assertEqual(fetch.call_count, 4)
+                self.assertEqual(live.read_bytes(), updated)
+
+    def test_launch_agent_uses_a_durable_copy_and_catches_up_on_wake(self):
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder)
             root = home / "Library" / "Application Support" / "FrugalBar"
@@ -199,9 +230,11 @@ class StrataUsageExportTests(unittest.TestCase):
             path = home / "Library" / "LaunchAgents" / f"{exporter.LABEL}.plist"
             job = plistlib.loads(path.read_bytes())
             support = root / "strata-export"
-            self.assertEqual(job["ProgramArguments"], ["/usr/bin/python3", str(support / SCRIPT.name)])
+            self.assertEqual(job["ProgramArguments"], ["/usr/bin/python3", str(support / SCRIPT.name), "--scheduled"])
             self.assertTrue(job["RunAtLoad"])
-            self.assertEqual(job["StartInterval"], 900)
+            self.assertNotIn("StartInterval", job)
+            self.assertEqual(job["StartCalendarInterval"],
+                             [{"Minute": m} for m in (1, 16, 31, 46)])
             self.assertEqual((support / exporter.SQL_NAME).read_bytes(),
                              SCRIPT.with_name(exporter.SQL_NAME).read_bytes())
             self.assertEqual(run.call_args.args[0][1], "bootstrap")
