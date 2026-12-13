@@ -170,6 +170,8 @@ def refresh(root, sql_path, *, scheduled=False):
         try:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            if not scheduled:
+                print("Another Strata export is running. This refresh was skipped.", file=sys.stderr)
             return
         sql = sql_path.read_bytes()
         try:

@@ -188,6 +188,17 @@ class StrataUsageExportTests(unittest.TestCase):
             self.assertEqual(live.read_bytes(), updated)
             self.assertEqual(list(root.glob(".strata-usage.json.*")), [])
 
+    def test_manual_refresh_reports_busy_export_without_fetching(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            exporter.fcntl, "flock", side_effect=BlockingIOError
+        ), patch.object(exporter, "fetch") as fetch, patch.object(exporter.sys, "stderr") as stderr:
+            sql = SCRIPT.with_name(exporter.SQL_NAME)
+            exporter.refresh(Path(folder), sql, scheduled=True)
+            stderr.write.assert_not_called()
+            exporter.refresh(Path(folder), sql)
+            stderr.write.assert_any_call("Another Strata export is running. This refresh was skipped.")
+            fetch.assert_not_called()
+
     def test_scheduled_wake_retries_once_and_preserves_last_good_export(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

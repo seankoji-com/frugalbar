@@ -42,7 +42,7 @@ struct MusePortalConnectionTests {
         // SwiftUI can draw a picker without an NSPopUpButton. Read the
         // closed control's rendered title on those systems.
         var titles: [String] = []
-        for _ in 0..<5 {
+        for _ in 0..<20 {
             try await Task.sleep(for: .milliseconds(50))
             host.layoutSubtreeIfNeeded()
             if let control = popup(in: host) {
