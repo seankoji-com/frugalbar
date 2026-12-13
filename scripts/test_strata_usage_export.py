@@ -188,7 +188,7 @@ class StrataUsageExportTests(unittest.TestCase):
             self.assertEqual(live.read_bytes(), updated)
             self.assertEqual(list(root.glob(".strata-usage.json.*")), [])
 
-    def test_launch_agent_uses_a_durable_copy_and_runs_hourly(self):
+    def test_launch_agent_uses_a_durable_copy_and_runs_every_15_minutes(self):
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder)
             root = home / "Library" / "Application Support" / "FrugalBar"
@@ -201,7 +201,7 @@ class StrataUsageExportTests(unittest.TestCase):
             support = root / "strata-export"
             self.assertEqual(job["ProgramArguments"], ["/usr/bin/python3", str(support / SCRIPT.name)])
             self.assertTrue(job["RunAtLoad"])
-            self.assertEqual(job["StartInterval"], 3600)
+            self.assertEqual(job["StartInterval"], 900)
             self.assertEqual((support / exporter.SQL_NAME).read_bytes(),
                              SCRIPT.with_name(exporter.SQL_NAME).read_bytes())
             self.assertEqual(run.call_args.args[0][1], "bootstrap")

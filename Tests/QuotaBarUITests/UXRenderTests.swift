@@ -34,7 +34,7 @@ struct UXRenderTests {
             #expect(words.contains { $0.contains(label) })
         }
         try await save(StrataUsageRow(report: report, readFailed: false,
-                                     now: report.generatedAt.addingTimeInterval(2 * 3600)).frame(width: 396),
+                                     now: report.generatedAt.addingTimeInterval(2 * 900)).frame(width: 396),
                        name: "strata-older-export", directory: directory, light: true)
         #expect(try renderedText("strata-older-export", directory: directory).contains { $0.contains("Older export") })
 

@@ -162,9 +162,9 @@ struct StrataUsageRow: View {
         .accessibilityHint("Opens recorded usage in History")
     }
 
-    // The exporter runs hourly. Allow one missed run before flagging its age.
+    // The exporter runs every 15 minutes. Allow one missed run before flagging its age.
     private var exportIsOld: Bool {
-        report.map { now.timeIntervalSince($0.generatedAt) >= 2 * 3600 } ?? false
+        report.map { now.timeIntervalSince($0.generatedAt) >= 2 * 900 } ?? false
     }
 
     private var captionColor: Color {

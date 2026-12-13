@@ -206,7 +206,7 @@ def install(home, root, source):
         "Label": LABEL,
         "ProgramArguments": ["/usr/bin/python3", str(runner)],
         "RunAtLoad": True,
-        "StartInterval": 3600,
+        "StartInterval": 900,
         "StandardErrorPath": str(support / "last-errors.log"),
     }
     path = home / "Library" / "LaunchAgents" / f"{LABEL}.plist"
@@ -215,12 +215,12 @@ def install(home, root, source):
     unload_job(service)
     atomic_write(path, plistlib.dumps(job))
     subprocess.run(["/bin/launchctl", "bootstrap", domain, str(path)], check=True)
-    print(f"Installed {LABEL}. The first hourly export starts now.")
+    print(f"Installed {LABEL}. The first export starts now, then every 15 minutes.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--install", action="store_true", help="Install or update the hourly LaunchAgent")
+    parser.add_argument("--install", action="store_true", help="Install or update the 15-minute LaunchAgent")
     args = parser.parse_args()
     home = Path.home()
     root = home / "Library" / "Application Support" / "FrugalBar"

@@ -33,7 +33,7 @@ Late-arriving spend records can update earlier intervals on the next export.
 Select the Strata heading for the seven-day route breakdown in History → Tokens.
 Both views read `~/Library/Application Support/FrugalBar/strata-usage.json`.
 
-## Enable hourly exports
+## Enable exports every 15 minutes
 
 Run once on your Mac after installing FrugalBar from the tap.
 
@@ -51,9 +51,15 @@ When a release changes the exporter, rerun `frugalbar-strata-usage --install`
 after upgrading. The popover shows the seven-day totals until the first chart
 export arrives. The installer copies both files into FrugalBar's Application
 Support directory. The job runs at
-login and every hour while the Mac is awake. It tries the configured `nas` and
+login and every 15 minutes while the Mac is awake, so the chart trails the
+latest complete interval by at most one run. It tries the configured `nas` and
 `mint` SSH aliases and uses the report from the PostgreSQL primary. The SSH
 connection and remote Docker command need to work without prompts.
+
+The card marks an export older than 30 minutes (one missed run) as
+`Older export`. An exporter installed before the 15-minute schedule still runs
+hourly and shows that note between runs, so rerun
+`frugalbar-strata-usage --install` after upgrading.
 
 The [SQL exporter](../scripts/strata-usage.sql) reads seven days of successful
 spend rows on five LiteLLM routes (`local-flash-next`, `review-flash`,
