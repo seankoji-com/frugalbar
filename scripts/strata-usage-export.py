@@ -164,14 +164,23 @@ def atomic_write(path, contents):
             staging.unlink(missing_ok=True)
 
 
-def refresh(root, sql_path):
+def refresh(root, sql_path, *, scheduled=False):
     root.mkdir(parents=True, exist_ok=True)
     with (root / ".strata-usage.lock").open("a") as lock:
         try:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        report = fetch(sql_path.read_bytes())
+        sql = sql_path.read_bytes()
+        try:
+            report = fetch(sql)
+        except RuntimeError as error:
+            if not scheduled:
+                raise
+            # A wake-up run can beat Wi-Fi or the VPN. Hold the lock through one retry.
+            print(f"{datetime.now(timezone.utc).isoformat()} {error}. Retrying in 60s.", file=sys.stderr)
+            time.sleep(60)
+            report = fetch(sql)
         atomic_write(root / "strata-usage.json", report)
 
 
@@ -204,9 +213,10 @@ def install(home, root, source):
     atomic_write(runner, source.read_bytes())
     job = {
         "Label": LABEL,
-        "ProgramArguments": ["/usr/bin/python3", str(runner)],
+        "ProgramArguments": ["/usr/bin/python3", str(runner), "--scheduled"],
         "RunAtLoad": True,
-        "StartInterval": 900,
+        # launchd coalesces missed calendar events on wake. Allow a minute for spend logs.
+        "StartCalendarInterval": [{"Minute": minute} for minute in (1, 16, 31, 46)],
         "StandardErrorPath": str(support / "last-errors.log"),
     }
     path = home / "Library" / "LaunchAgents" / f"{LABEL}.plist"
@@ -215,12 +225,13 @@ def install(home, root, source):
     unload_job(service)
     atomic_write(path, plistlib.dumps(job))
     subprocess.run(["/bin/launchctl", "bootstrap", domain, str(path)], check=True)
-    print(f"Installed {LABEL}. The first export starts now, then every 15 minutes.")
+    print(f"Installed {LABEL}. The first export starts now.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--install", action="store_true", help="Install or update the 15-minute LaunchAgent")
+    parser.add_argument("--scheduled", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     home = Path.home()
     root = home / "Library" / "Application Support" / "FrugalBar"
@@ -229,9 +240,9 @@ def main():
         if args.install:
             install(home, root, source)
         else:
-            refresh(root, source.with_name(SQL_NAME))
+            refresh(root, source.with_name(SQL_NAME), scheduled=args.scheduled)
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
-        print(f"Strata usage export: {error}", file=sys.stderr)
+        print(f"{datetime.now(timezone.utc).isoformat()} Strata usage export: {error}", file=sys.stderr)
         return 1
     return 0
 

@@ -51,15 +51,15 @@ When a release changes the exporter, rerun `frugalbar-strata-usage --install`
 after upgrading. The popover shows the seven-day totals until the first chart
 export arrives. The installer copies both files into FrugalBar's Application
 Support directory. The job runs at
-login and every 15 minutes while the Mac is awake, so the chart trails the
-latest complete interval by at most one run. It tries the configured `nas` and
+login and at minutes 01, 16, 31 and 46 of each hour. If the Mac sleeps through
+one or more runs, launchd starts one export on wake. If neither host supplies
+a usable report, the scheduled job waits a minute and tries once more so the
+network has time to reconnect. Rerun `frugalbar-strata-usage --install` to
+replace an older schedule. The exporter tries the configured `nas` and
 `mint` SSH aliases and uses the report from the PostgreSQL primary. The SSH
 connection and remote Docker command need to work without prompts.
 
-The card marks an export older than 30 minutes (one missed run) as
-`Older export`. An exporter installed before the 15-minute schedule still runs
-hourly and shows that note between runs, so rerun
-`frugalbar-strata-usage --install` after upgrading.
+The card marks an export older than 30 minutes as `Older export`.
 
 The [SQL exporter](../scripts/strata-usage.sql) reads seven days of successful
 spend rows on five LiteLLM routes (`local-flash-next`, `review-flash`,
