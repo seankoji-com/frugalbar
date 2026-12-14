@@ -17,8 +17,7 @@ struct ClaudeConsoleWalletTests {
         let fresh = WalletPresentation(snapshots: [], now: now, console: credit)
         #expect(fresh.rows.map(\.figure) == ["$178.40", "$83.40 left"])
         #expect(fresh.rows.first?.title == "Claude Console total balance · Example API")
-        #expect(fresh.rows.last?.detail?.contains("of $200.00") == true)
-        #expect(fresh.rows.last?.detail?.hasSuffix("UTC") == true)
+        #expect(fresh.rows.last?.detail == "US$200")
         #expect(fresh.rows.first?.meter == nil)
         #expect(fresh.rows.allSatisfy { $0.snapshotID.isEmpty && $0.balanceSeriesID == nil })
         guard case .credit(let meter)? = fresh.rows.last?.meter else {
@@ -78,7 +77,7 @@ struct ClaudeConsoleWalletTests {
         let row = try #require(merged.rows.first)
         #expect(row.title == "API Credit")
         #expect(row.figure == "$0.00" && row.figureRole == "balance" && row.tone == .exhausted)
-        #expect(row.detail == "$200.00 monthly grant")
+        #expect(row.detail == "US$200")
         #expect(row.snapshotID == "claude" && row.tag == nil)
         // Neither "grant" nor "unavailable" is left to contradict the balance.
         #expect(row.spoken.contains("Example API") && row.spoken.contains("$0.00"))
@@ -100,10 +99,21 @@ struct ClaudeConsoleWalletTests {
 
     @Test func mergedLineKeepsTheMeasuredGrantAndSaysWhenEitherReadFailed() throws {
         let snapshot = claudeSnapshot()
-        // A current Console grant is a measured figure of its own and stays a line.
+        // A current Console grant is the same allowance (owner, 14 Dec 2026): its
+        // measured spend meter and even-use tick ride the merged line, with no
+        // second line and no calendar meter.
         let withGrant = WalletPresentation(snapshots: [snapshot], now: now, console: try readCredit(amount: 17840))
-        #expect(withGrant.rows.map(\.id) == ["claude#console", "claude.console.subscription-grant"])
-        #expect(withGrant.rows.map(\.figure) == ["$178.40", "$83.40 left"])
+        #expect(withGrant.rows.map(\.id) == ["claude#console"])
+        #expect(withGrant.rows.map(\.figure) == ["$178.40"])
+        let merged = try #require(withGrant.rows.first)
+        #expect(merged.detail == "US$200")
+        #expect(merged.spoken.contains("expires"))
+        guard case .credit(let grantMeter)? = merged.meter else {
+            Issue.record("The merged line lost the grant's spend meter"); return
+        }
+        #expect(abs((grantMeter.primaryFraction ?? 0) - 0.583) < 0.0001)
+        #expect(grantMeter.paceMarker != nil)
+        #expect(merged.spoken.contains("Subscription grant"))
 
         // The Console read failing keeps its last figure and tags the merged line.
         let stale = WalletPresentation(snapshots: [snapshot], now: now,
@@ -116,6 +126,47 @@ struct ClaudeConsoleWalletTests {
                                             console: try readCredit(amount: 0, grant: false))
         #expect(staleGrant.rows.count == 1 && staleGrant.rows.first?.tag == "last reading")
         #expect(staleGrant.rows.first?.spoken.contains("Could not reach") == false)
+    }
+
+    /// Review findings on the merged line with a measured grant (14 Dec 2026).
+    @Test func mergedLineWithAMeasuredGrantStaysHonest() throws {
+        // A spent grant stripes its meter; a funded balance is not red.
+        let spent = WalletPresentation(snapshots: [claudeSnapshot()], now: now,
+                                       console: try readCredit(amount: 17840, remaining: 0))
+        let spentRow = try #require(spent.rows.first)
+        #expect(spentRow.tone == .normal && spentRow.figure == "$178.40")
+        guard case .credit(let spentMeter)? = spentRow.meter else {
+            Issue.record("The spent grant lost its meter"); return
+        }
+        #expect(spentMeter.primaryFraction == 1)
+
+        // A Console failure dims the measured meter the way the standalone grant's is.
+        let stale = WalletPresentation(snapshots: [claudeSnapshot()], now: now,
+                                       console: try readCredit(amount: 17840), consoleFailure: .offline)
+        #expect(stale.rows.first?.statusNote == "Last reading" && stale.rows.first?.tag == "last reading")
+        let fresh = WalletPresentation(snapshots: [claudeSnapshot()], now: now, console: try readCredit(amount: 17840))
+        #expect(fresh.rows.first?.statusNote == nil)
+
+        // The calendar meter is not drawn, so its elapsed share and date are not spoken.
+        let dated = WalletPresentation(
+            snapshots: [claudeSnapshot(nextGrantAt: now.addingTimeInterval(5 * 86_400))], now: now,
+            console: try readCredit(amount: 17840))
+        let spoken = try #require(dated.rows.first?.spoken)
+        #expect(!spoken.contains("elapsed") && !spoken.contains("next credit"))
+        #expect(spoken.contains("Subscription grant") && spoken.contains("expires"))
+    }
+
+    /// A grant's subtext keeps every published digit; only a whole amount is shortened.
+    @Test func grantSubtextKeepsPublishedPrecision() throws {
+        #expect(WalletPresentation.grantAmountText(200, code: "USD") { _ in "$200.0000" } == "US$200")
+        #expect(WalletPresentation.grantAmountText(200, code: "USD") { _ in "$200.0001" } == "US$200.0001")
+        #expect(WalletPresentation.grantAmountText(100.5, code: "USD") == "US$100.50")
+
+        // And the Wallet passes the Console's own scale: exponent 4, $200.0001.
+        let json = #"{"amount":1784000,"currency":"USD","balance":{"credits":{"exponent":4}},"promo_tranches":[{"program_id":"subscription_api_credit","granted_amount_minor_units":2000001,"remaining_amount_minor_units":1000000,"expires_at":"2026-10-01T00:00:00Z"}]}"#
+        let credit = try ClaudeConsoleAPI.credit(from: Data(json.utf8), organization: organization, now: now)
+        let wallet = WalletPresentation(snapshots: [claudeSnapshot()], now: now, console: credit)
+        #expect(wallet.rows.first?.detail == "US$200.0001")
     }
 
     /// With no Console figure there is nothing to merge: the entitlement keeps
