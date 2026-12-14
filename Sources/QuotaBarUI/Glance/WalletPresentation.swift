@@ -229,7 +229,7 @@ struct WalletPresentation: Equatable, Sendable {
                         // Two reads feed this line; either one failing makes it a
                         // carried-over reading.
                         tag: credit.isStale || consoleFailure != nil ? "last reading" : nil,
-                        detail: grantMeter?.detail ?? "\(credit.amountText) monthly grant",
+                        detail: grantMeter?.detail ?? credit.grantText,
                         figure: balance,
                         figureRole: "balance",
                         tone: console.balance < 0 ? .negative

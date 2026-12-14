@@ -16,6 +16,8 @@ public struct MonthlyCreditBarPresentation: Equatable, Sendable {
     public let title: String
     /// The entitlement's own monthly amount in USD, e.g. "$200.00".
     public let amountText: String
+    /// The same amount as a grant's subtext, e.g. "US$200" (owner, 14 Dec 2026).
+    let grantText: String
     /// Elapsed share of the billing month, 0…1. Nil when the next grant date
     /// is not published, or when that date is outside the current cycle; then
     /// no bar, percentage or countdown is drawn.
@@ -36,6 +38,7 @@ public struct MonthlyCreditBarPresentation: Equatable, Sendable {
         self.title = "API Credit"
         let amount = MoneyText.format(credit.amountUSD, code: "USD")
         self.amountText = amount
+        self.grantText = WalletPresentation.grantAmountText(credit.amountUSD, code: "USD")
         self.isStale = credit.refreshFailed
 
         var elapsed: Double?

@@ -77,7 +77,7 @@ struct ClaudeConsoleWalletTests {
         let row = try #require(merged.rows.first)
         #expect(row.title == "API Credit")
         #expect(row.figure == "$0.00" && row.figureRole == "balance" && row.tone == .exhausted)
-        #expect(row.detail == "$200.00 monthly grant")
+        #expect(row.detail == "US$200")
         #expect(row.snapshotID == "claude" && row.tag == nil)
         // Neither "grant" nor "unavailable" is left to contradict the balance.
         #expect(row.spoken.contains("Example API") && row.spoken.contains("$0.00"))

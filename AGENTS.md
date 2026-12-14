@@ -973,7 +973,8 @@ expiry dates.
 When a Console balance reading is also present, the two are one line (owner,
 10 Dec 2026): `WalletPresentation` draws the pinned Console organisation's
 total balance as the line's figure (role "balance", red at zero), keeps the
-entitlement as "$200.00 monthly grant" under the name, and keeps the elapsed
+entitlement as "US$200" under the name (owner, 14 Dec 2026: the line already
+says grant), and keeps the elapsed
 meter. When the Console also publishes a current subscription grant, it is the same
 allowance (owner, 14 Dec 2026): the line takes the grant's measured spend meter
 and even-use tick in place of the calendar meter, "US$200" as its detail
