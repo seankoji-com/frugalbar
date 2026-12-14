@@ -749,7 +749,7 @@ either: the dots already say which pools answered. A group that
 publishes only one column draws that bar across the whole grid rather than
 leaving two columns of dashes, with no window token beside it (owner, 26 Nov
 2026): the countdown says which window it is, and the spoken label names it.
-An account row with one unspent, unblocked window does the same, for every
+An account row with one measured, unblocked window does the same, for every
 vendor (`Pool.spanningColumn`; owner, 15 Dec 2026: it used to apply only to
 Claude, so a Codex account drew its week in the middle column under a
 full-width group bar). Each pool keeps its service identity and opens
