@@ -128,6 +128,47 @@ struct ClaudeConsoleWalletTests {
         #expect(staleGrant.rows.first?.spoken.contains("Could not reach") == false)
     }
 
+    /// Review findings on the merged line with a measured grant (14 Dec 2026).
+    @Test func mergedLineWithAMeasuredGrantStaysHonest() throws {
+        // A spent grant stripes its meter; a funded balance is not red.
+        let spent = WalletPresentation(snapshots: [claudeSnapshot()], now: now,
+                                       console: try readCredit(amount: 17840, remaining: 0))
+        let spentRow = try #require(spent.rows.first)
+        #expect(spentRow.tone == .normal && spentRow.figure == "$178.40")
+        guard case .credit(let spentMeter)? = spentRow.meter else {
+            Issue.record("The spent grant lost its meter"); return
+        }
+        #expect(spentMeter.primaryFraction == 1)
+
+        // A Console failure dims the measured meter the way the standalone grant's is.
+        let stale = WalletPresentation(snapshots: [claudeSnapshot()], now: now,
+                                       console: try readCredit(amount: 17840), consoleFailure: .offline)
+        #expect(stale.rows.first?.statusNote == "Last reading" && stale.rows.first?.tag == "last reading")
+        let fresh = WalletPresentation(snapshots: [claudeSnapshot()], now: now, console: try readCredit(amount: 17840))
+        #expect(fresh.rows.first?.statusNote == nil)
+
+        // The calendar meter is not drawn, so its elapsed share and date are not spoken.
+        let dated = WalletPresentation(
+            snapshots: [claudeSnapshot(nextGrantAt: now.addingTimeInterval(5 * 86_400))], now: now,
+            console: try readCredit(amount: 17840))
+        let spoken = try #require(dated.rows.first?.spoken)
+        #expect(!spoken.contains("elapsed") && !spoken.contains("next credit"))
+        #expect(spoken.contains("Subscription grant") && spoken.contains("expires"))
+    }
+
+    /// A grant's subtext keeps every published digit; only a whole amount is shortened.
+    @Test func grantSubtextKeepsPublishedPrecision() throws {
+        #expect(WalletPresentation.grantAmountText(200, code: "USD") { _ in "$200.0000" } == "US$200")
+        #expect(WalletPresentation.grantAmountText(200, code: "USD") { _ in "$200.0001" } == "US$200.0001")
+        #expect(WalletPresentation.grantAmountText(100.5, code: "USD") == "US$100.50")
+
+        // And the Wallet passes the Console's own scale: exponent 4, $200.0001.
+        let json = #"{"amount":1784000,"currency":"USD","balance":{"credits":{"exponent":4}},"promo_tranches":[{"program_id":"subscription_api_credit","granted_amount_minor_units":2000001,"remaining_amount_minor_units":1000000,"expires_at":"2026-10-01T00:00:00Z"}]}"#
+        let credit = try ClaudeConsoleAPI.credit(from: Data(json.utf8), organization: organization, now: now)
+        let wallet = WalletPresentation(snapshots: [claudeSnapshot()], now: now, console: credit)
+        #expect(wallet.rows.first?.detail == "US$200.0001")
+    }
+
     /// With no Console figure there is nothing to merge: the entitlement keeps
     /// its own line, and a Console failure keeps its own (the remedy has to be
     /// drawn somewhere).

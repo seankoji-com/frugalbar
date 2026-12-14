@@ -229,18 +229,27 @@ struct WalletPresentation: Equatable, Sendable {
                         // Two reads feed this line; either one failing makes it a
                         // carried-over reading.
                         tag: credit.isStale || consoleFailure != nil ? "last reading" : nil,
+                        // A measured meter is dimmed by a Console failure, as the
+                        // standalone grant's is (`isCarriedOver` needs both).
+                        statusNote: grantMeter != nil && consoleFailure != nil ? "Last reading" : nil,
                         detail: grantMeter?.detail ?? credit.grantText,
                         figure: balance,
                         figureRole: "balance",
+                        // The figure is the balance, so only the balance sets its
+                        // colour: a spent grant is the striped meter's to say, and
+                        // a funded balance must not read as exhausted.
                         tone: console.balance < 0 ? .negative
-                            : (console.balance == 0 || (grantMeter?.used ?? 0) >= QuotaSnapshot.exhaustionThreshold
-                                ? .exhausted : .normal),
+                            : (console.balance == 0 ? .exhausted : .normal),
                         meter: grantMeter.map { .credit($0.meter) } ?? meter,
                         spoken: "\(titled(provider)) API credit. Claude Console total API credit balance\(name), "
                             + "\(balance). "
-                            + (grantMeter.map { "Subscription grant \(GlancePresentation.usedPercentSpoken($0.used)) used, \($0.spoken). "}
-                                ?? "")
-                            + "\(credit.spokenAlongsideBalance)\(consoleStale)",
+                            // With a measured grant the calendar meter is not drawn,
+                            // so its elapsed share and next-credit date are not said.
+                            + (grantMeter.map {
+                                "Subscription grant \(GlancePresentation.usedPercentSpoken($0.used)) used, \($0.spoken). "
+                                    + (credit.isStale ? "Monthly credit reading is stale." : "")
+                            } ?? credit.spokenAlongsideBalance)
+                            + consoleStale,
                         compactTitleAccount: account))
                 } else {
                     rows.append(Row(
@@ -397,8 +406,11 @@ struct WalletPresentation: Equatable, Sendable {
     /// A grant's subtext (owner, 14 Dec 2026): "US$100", the dollar named so it
     /// cannot be read as A$, whole when there are no cents. Other currencies
     /// keep `MoneyText`'s own form.
-    static func grantAmountText(_ amount: Decimal, code: String) -> String {
-        let text = MoneyText.format(amount, code: code)
+    /// `format` lets a caller that knows the vendor's own scale (the Console's
+    /// `exponent`) keep every published digit: $200.0001 is never shown as US$200.
+    static func grantAmountText(_ amount: Decimal, code: String,
+                                format: ((Decimal) -> String)? = nil) -> String {
+        let text = format?(amount) ?? MoneyText.format(amount, code: code)
         guard code.uppercased() == "USD" else { return text }
         return "US" + wholeMoneyText(text[...])
     }
@@ -441,7 +453,7 @@ struct WalletPresentation: Equatable, Sendable {
                                    resetsAt: grant.expiresAt, windowLength: length)
         // The drawn detail carries no expiry (owner, 14 Dec 2026): the meter's
         // countdown already says it. The spoken label keeps the date, in local time.
-        let detail = grantAmountText(grant.original, code: credit.currency)
+        let detail = grantAmountText(grant.original, code: credit.currency) { credit.money($0) }
         let spoken = "granted \(credit.money(grant.original)), expires \(grant.expiresAt.formatted(date: .abbreviated, time: .omitted))"
         return (meter, used, detail, spoken)
     }

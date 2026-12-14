@@ -982,7 +982,12 @@ and even-use tick in place of the calendar meter, "US$200" as its detail
 cents; ChatGPT's API Credit line carries its grant the same way) (no
 expiry text: the meter's countdown says it; the spoken label keeps the date in
 the viewer's local time zone, not UTC), and the grant gets no
-line of its own. Without the merge (no claude.ai credit, or signed out) the
+line of its own. The figure is the balance, so only the balance colours it: a
+spent grant is the striped meter's to say, and a funded balance is never red. A
+Console failure dims the measured meter (`statusNote`) as it does the standalone
+grant's, and the spoken label describes the drawn grant, not the calendar meter
+it replaced. The subtext keeps every digit the Console published
+(`$200.0001` is not "US$200"). Without the merge (no claude.ai credit, or signed out) the
 grant keeps its own "Claude Console subscription API grant" line. That pairing is the owner's choice, not a proven join: the entitlement
 is keyed by claude.ai's `organization_uuid` and the balance by a Console
 organisation the owner pinned, and nothing in either payload says they are one
