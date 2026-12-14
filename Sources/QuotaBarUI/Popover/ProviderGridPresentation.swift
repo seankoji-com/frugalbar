@@ -42,11 +42,13 @@ struct ProviderGridPresentation {
             }
         }
 
-        /// Claude's single measured plan window takes the lane. An exhausted
-        /// month also takes it, as does an exhausted week with no exhausted
-        /// short window or monthly reading to show.
+        /// A pool's single measured plan window takes the lane, as its group's
+        /// does (owner, 15 Dec 2026: a Codex account drew its week in the
+        /// middle column while the group above drew it full width). An
+        /// exhausted month also takes it, as does an exhausted week with no
+        /// exhausted short window or monthly reading to show.
         var spanningColumn: WindowColumn? {
-            if snapshot.vendorId == .claude, windows.count == 1, let only = windows.first,
+            if windows.count == 1, let only = windows.first,
                only.value.remaining != nil, !only.value.bar.isBlocked { return only.key }
             if let month = windows[.monthly], WindowGridPresentation.isExhausted(month.bar) { return .monthly }
             if let week = windows[.weekly], WindowGridPresentation.isExhausted(week.bar),

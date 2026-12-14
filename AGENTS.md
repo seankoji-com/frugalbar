@@ -601,8 +601,9 @@ in light mode, so the tint stays on the glyph, wash and border.
 evidence that has to match between runs.
 
 **The glance.** The menu bar recommends a pool. The popover starts with the
-Subscriptions grid and its per-pool reset times (owner, 3 Dec 2026). It also
-shows Wallet, recorded Strata usage when available, and Reset News.
+Subscriptions grid and its per-pool reset times (owner, 3 Dec 2026). Below it,
+in order: recorded Strata usage (the Qwen4 section) when available, then
+Wallet, then Reset News (owner, 15 Dec 2026: Qwen4 above Wallet).
 Subscriptions expands one group at a time, drawn as one bordered card
 on a lighter surface holding the group's row and its accounts (owner, 2 Dec
 2026: the earlier tint was a grey too close to the popover's to read as a
@@ -748,7 +749,10 @@ either: the dots already say which pools answered. A group that
 publishes only one column draws that bar across the whole grid rather than
 leaving two columns of dashes, with no window token beside it (owner, 26 Nov
 2026): the countdown says which window it is, and the spoken label names it.
-Each pool keeps its service identity and opens
+An account row with one measured, unblocked window does the same, for every
+vendor (`Pool.spanningColumn`; owner, 15 Dec 2026: it used to apply only to
+Claude, so a Codex account drew its week in the middle column under a
+full-width group bar). Each pool keeps its service identity and opens
 its own inspector.
 - Use now ranks by **headroom at risk**: remaining share ÷ share of the window
   still to run, on long windows (≥ 7 days, or WK/MO) only. Soonest-reset

@@ -275,6 +275,10 @@ public struct PopoverRootView: View {
                     }
                 }
             )
+            // Qwen4 usage sits above the Wallet (owner, 15 Dec 2026).
+            if store.strataUsage != nil || store.strataUsageReadFailed {
+                StrataUsageRow(report: store.strataUsage, readFailed: store.strataUsageReadFailed, now: now)
+            }
             if !wallet.rows.isEmpty {
                 WalletSection(presentation: wallet, balanceSeries: store.balanceSeries,
                               trendIsCarriedOver: store.balanceSeriesReadFailed, now: now) { id, seriesID in
@@ -290,9 +294,6 @@ public struct PopoverRootView: View {
                         inspection.focusBalanceSeriesID = seriesID
                     }
                 }
-            }
-            if store.strataUsage != nil || store.strataUsageReadFailed {
-                StrataUsageRow(report: store.strataUsage, readFailed: store.strataUsageReadFailed, now: now)
             }
             if let resetNews = store.resetNews {
                 ResetNewsSection(state: resetNews, now: now)
