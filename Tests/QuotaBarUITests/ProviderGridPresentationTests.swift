@@ -263,6 +263,28 @@ struct ProviderGridPresentationTests {
         #expect(unreadable.windows[.monthly]?.isSpent == true)
     }
 
+    @Test("any account's single unspent window takes the lane; two windows keep their columns")
+    func singleWindowAccountsSpan() throws {
+        // A Codex account publishing only its week drew that bar in the
+        // middle column under a group header that drew it full width.
+        let weekOnly = Fixtures.snapshot("openai:prolite", .openai, "Prolite", [
+            Fixtures.bar("WK", 0.8, resetsInHours: 96, windowHours: 168),
+        ])
+        let pool = try #require(presentation([weekOnly]).groups.first?.pools.first)
+        #expect(pool.spanningColumn == .weekly)
+
+        let twoWindows = Fixtures.snapshot("openai:two", .openai, "Two", [
+            Fixtures.bar("5H", 0.2, resetsInHours: 3, windowHours: 5),
+            Fixtures.bar("WK", 0.8, resetsInHours: 96, windowHours: 168),
+        ])
+        #expect(try #require(presentation([twoWindows]).groups.first?.pools.first).spanningColumn == nil)
+
+        let blockedWithFigure = Fixtures.snapshot("opencode-go:blocked-figure", .opencode, "Blocked", [
+            Fixtures.bar("MO", 0.4, resetsInHours: 400, windowHours: 720, blocked: true),
+        ])
+        #expect(try #require(presentation([blockedWithFigure]).groups.first?.pools.first).spanningColumn == nil)
+    }
+
     @Test("nonstandard exhausted plans keep their measurement, and blocked rollups retain their status")
     func exceptionalWindows() throws {
         let daily = Fixtures.snapshot("grok", .grok, "Grok", [
