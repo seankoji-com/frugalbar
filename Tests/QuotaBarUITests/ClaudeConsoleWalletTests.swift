@@ -17,8 +17,7 @@ struct ClaudeConsoleWalletTests {
         let fresh = WalletPresentation(snapshots: [], now: now, console: credit)
         #expect(fresh.rows.map(\.figure) == ["$178.40", "$83.40 left"])
         #expect(fresh.rows.first?.title == "Claude Console total balance · Example API")
-        #expect(fresh.rows.last?.detail?.contains("of $200.00") == true)
-        #expect(fresh.rows.last?.detail?.hasSuffix("UTC") == true)
+        #expect(fresh.rows.last?.detail == "US$200")
         #expect(fresh.rows.first?.meter == nil)
         #expect(fresh.rows.allSatisfy { $0.snapshotID.isEmpty && $0.balanceSeriesID == nil })
         guard case .credit(let meter)? = fresh.rows.last?.meter else {
@@ -100,10 +99,21 @@ struct ClaudeConsoleWalletTests {
 
     @Test func mergedLineKeepsTheMeasuredGrantAndSaysWhenEitherReadFailed() throws {
         let snapshot = claudeSnapshot()
-        // A current Console grant is a measured figure of its own and stays a line.
+        // A current Console grant is the same allowance (owner, 14 Dec 2026): its
+        // measured spend meter and even-use tick ride the merged line, with no
+        // second line and no calendar meter.
         let withGrant = WalletPresentation(snapshots: [snapshot], now: now, console: try readCredit(amount: 17840))
-        #expect(withGrant.rows.map(\.id) == ["claude#console", "claude.console.subscription-grant"])
-        #expect(withGrant.rows.map(\.figure) == ["$178.40", "$83.40 left"])
+        #expect(withGrant.rows.map(\.id) == ["claude#console"])
+        #expect(withGrant.rows.map(\.figure) == ["$178.40"])
+        let merged = try #require(withGrant.rows.first)
+        #expect(merged.detail == "US$200")
+        #expect(merged.spoken.contains("expires"))
+        guard case .credit(let grantMeter)? = merged.meter else {
+            Issue.record("The merged line lost the grant's spend meter"); return
+        }
+        #expect(abs((grantMeter.primaryFraction ?? 0) - 0.583) < 0.0001)
+        #expect(grantMeter.paceMarker != nil)
+        #expect(merged.spoken.contains("Subscription grant"))
 
         // The Console read failing keeps its last figure and tags the merged line.
         let stale = WalletPresentation(snapshots: [snapshot], now: now,

@@ -164,6 +164,10 @@ struct WalletPresentation: Equatable, Sendable {
                     // billing read, so a quota outage does not stale it and a
                     // failed billing read does even when quota is fresh.
                     tag: promo.isStale ? "last reading" : nil,
+                    // The grant's size under the name, as Claude's line does.
+                    detail: isOpenAI ? snapshot.openAIMonthlyCredit.map {
+                        Self.grantAmountText($0.grantUSD, code: "USD")
+                    } : nil,
                     figure: remaining ?? promo.amountText,
                     figureRole: remaining != nil ? "left" : promo.amountText.map { _ in "grant" },
                     tone: promo.isExhausted ? .exhausted : .normal,
@@ -208,6 +212,12 @@ struct WalletPresentation: Equatable, Sendable {
                     // organisation the owner pinned), so this is the owner's
                     // choice, not a join.
                     consoleBalanceMerged = true
+                    // The Console's current subscription grant is the same
+                    // allowance (owner, 14 Dec 2026): its measured spend meter
+                    // and even-use tick replace the calendar meter, and it no
+                    // longer gets a line of its own.
+                    let grant = console.subscriptionGrant(at: now)
+                    let grantMeter = grant.map { Self.subscriptionGrantMeter($0, credit: console, now: now) }
                     let balance = console.money(console.balance)
                     let name = console.organization.name.map { " · \($0)" } ?? ""
                     let consoleStale = consoleFailure.map {
@@ -219,13 +229,18 @@ struct WalletPresentation: Equatable, Sendable {
                         // Two reads feed this line; either one failing makes it a
                         // carried-over reading.
                         tag: credit.isStale || consoleFailure != nil ? "last reading" : nil,
-                        detail: "\(credit.amountText) monthly grant",
+                        detail: grantMeter?.detail ?? "\(credit.amountText) monthly grant",
                         figure: balance,
                         figureRole: "balance",
-                        tone: console.balance < 0 ? .negative : (console.balance == 0 ? .exhausted : .normal),
-                        meter: meter,
+                        tone: console.balance < 0 ? .negative
+                            : (console.balance == 0 || (grantMeter?.used ?? 0) >= QuotaSnapshot.exhaustionThreshold
+                                ? .exhausted : .normal),
+                        meter: grantMeter.map { .credit($0.meter) } ?? meter,
                         spoken: "\(titled(provider)) API credit. Claude Console total API credit balance\(name), "
-                            + "\(balance). \(credit.spokenAlongsideBalance)\(consoleStale)",
+                            + "\(balance). "
+                            + (grantMeter.map { "Subscription grant \(GlancePresentation.usedPercentSpoken($0.used)) used, \($0.spoken). "}
+                                ?? "")
+                            + "\(credit.spokenAlongsideBalance)\(consoleStale)",
                         compactTitleAccount: account))
                 } else {
                     rows.append(Row(
@@ -304,7 +319,9 @@ struct WalletPresentation: Equatable, Sendable {
         }
         if let console {
             var lines = Self.consoleRows(console, failure: consoleFailure, now: now)
-            if consoleBalanceMerged { lines.removeAll { $0.id == "claude.console.balance" } }
+            if consoleBalanceMerged {
+                lines.removeAll { $0.id == "claude.console.balance" || $0.id == "claude.console.subscription-grant" }
+            }
             rows += lines
         } else if let consoleOrganization, let consoleFailure {
             let title = Self.consoleBalanceTitle(consoleOrganization)
@@ -377,6 +394,15 @@ struct WalletPresentation: Equatable, Sendable {
                    spoken: "\(fullName), \(identity), \(status)")
     }
 
+    /// A grant's subtext (owner, 14 Dec 2026): "US$100", the dollar named so it
+    /// cannot be read as A$, whole when there are no cents. Other currencies
+    /// keep `MoneyText`'s own form.
+    static func grantAmountText(_ amount: Decimal, code: String) -> String {
+        let text = MoneyText.format(amount, code: code)
+        guard code.uppercased() == "USD" else { return text }
+        return "US" + wholeMoneyText(text[...])
+    }
+
     private static func wholeMoneyText(_ amount: Substring) -> Substring {
         guard let decimal = amount.firstIndex(of: "."),
               amount[amount.index(after: decimal)...].allSatisfy({ $0 == "0" }) else { return amount }
@@ -400,6 +426,26 @@ struct WalletPresentation: Equatable, Sendable {
         organization.name.map { "Claude Console total balance · \($0)" } ?? "Claude Console total balance"
     }
 
+    /// The measured spend meter for a Console subscription grant: used share,
+    /// with the even-use tick only when the grant date was saved too.
+    private static func subscriptionGrantMeter(
+        _ grant: ClaudeConsoleCredit.Grant, credit: ClaudeConsoleCredit, now: Date
+    ) -> (meter: DualBarMetrics, used: Double, detail: String, spoken: String) {
+        let used = NSDecimalNumber(decimal: (grant.original - grant.remaining) / grant.original).doubleValue
+        let length = grant.grantedAt.flatMap { start -> TimeInterval? in
+            guard start <= now, start < grant.expiresAt else { return nil }
+            return grant.expiresAt.timeIntervalSince(start)
+        }
+        let pace = length.flatMap { DualBarMetrics.proRataPace(resetsAt: grant.expiresAt, windowLength: $0, now: now) }
+        let meter = DualBarMetrics(primaryFraction: used, expectedPaceFraction: pace, label: "MO",
+                                   resetsAt: grant.expiresAt, windowLength: length)
+        // The drawn detail carries no expiry (owner, 14 Dec 2026): the meter's
+        // countdown already says it. The spoken label keeps the date, in local time.
+        let detail = grantAmountText(grant.original, code: credit.currency)
+        let spoken = "granted \(credit.money(grant.original)), expires \(grant.expiresAt.formatted(date: .abbreviated, time: .omitted))"
+        return (meter, used, detail, spoken)
+    }
+
     private static func consoleRows(_ credit: ClaudeConsoleCredit, failure: ClaudeConsoleFailure?, now: Date) -> [Row] {
         let name = credit.organization.name.map { " · \($0)" } ?? ""
         let tag: String? = failure == nil ? nil : "last reading"
@@ -411,24 +457,14 @@ struct WalletPresentation: Equatable, Sendable {
                         spoken: "Claude Console total API credit balance\(name), \(balance)\(stale)")]
         if let grant = credit.subscriptionGrant(at: now) {
             let remaining = credit.money(grant.remaining)
-            let used = NSDecimalNumber(decimal: (grant.original - grant.remaining) / grant.original).doubleValue
-            let length = grant.grantedAt.flatMap { start -> TimeInterval? in
-                guard start <= now, start < grant.expiresAt else { return nil }
-                return grant.expiresAt.timeIntervalSince(start)
-            }
-            let pace = length.flatMap { DualBarMetrics.proRataPace(resetsAt: grant.expiresAt, windowLength: $0, now: now) }
-            let meter = DualBarMetrics(primaryFraction: used, expectedPaceFraction: pace, label: "MO",
-                                       resetsAt: grant.expiresAt, windowLength: length)
-            var format = Date.FormatStyle(date: .abbreviated, time: .omitted)
-            format.timeZone = TimeZone(secondsFromGMT: 0)!
-            let detail = "of \(credit.money(grant.original)) · Expires \(grant.expiresAt.formatted(format)) UTC"
+            let (meter, used, detail, grantSpoken) = subscriptionGrantMeter(grant, credit: credit, now: now)
             rows.append(Row(id: "claude.console.subscription-grant", vendor: .claude,
                             title: "Claude Console subscription API grant", tag: tag,
                             statusNote: failure == nil ? nil : "Last reading", detail: detail,
                             figure: "\(remaining) left", figureRole: "left",
                             tone: used >= QuotaSnapshot.exhaustionThreshold ? .exhausted : .normal,
                             meter: .credit(meter),
-                            spoken: "Claude Console subscription API grant\(name), \(GlancePresentation.usedPercentSpoken(used)) used, \(remaining) left \(detail)\(stale)"))
+                            spoken: "Claude Console subscription API grant\(name), \(GlancePresentation.usedPercentSpoken(used)) used, \(remaining) left, \(grantSpoken)\(stale)"))
         }
         return rows
     }

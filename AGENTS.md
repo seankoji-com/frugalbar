@@ -974,7 +974,15 @@ When a Console balance reading is also present, the two are one line (owner,
 10 Dec 2026): `WalletPresentation` draws the pinned Console organisation's
 total balance as the line's figure (role "balance", red at zero), keeps the
 entitlement as "$200.00 monthly grant" under the name, and keeps the elapsed
-meter. That pairing is the owner's choice, not a proven join: the entitlement
+meter. When the Console also publishes a current subscription grant, it is the same
+allowance (owner, 14 Dec 2026): the line takes the grant's measured spend meter
+and even-use tick in place of the calendar meter, "US$200" as its detail
+(`WalletPresentation.grantAmountText`: the dollar named, whole when it has no
+cents; ChatGPT's API Credit line carries its grant the same way) (no
+expiry text: the meter's countdown says it; the spoken label keeps the date in
+the viewer's local time zone, not UTC), and the grant gets no
+line of its own. Without the merge (no claude.ai credit, or signed out) the
+grant keeps its own "Claude Console subscription API grant" line. That pairing is the owner's choice, not a proven join: the entitlement
 is keyed by claude.ai's `organization_uuid` and the balance by a Console
 organisation the owner pinned, and nothing in either payload says they are one
 organisation. Do not describe the merge as verified. With no balance reading
