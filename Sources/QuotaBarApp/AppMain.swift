@@ -309,7 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             deliverRecoveryNotification(for: transitions.recoveries)
         }
         let optedIn = CredentialStore.resetAlertVendors
-        let resets = transitions.resets.filter { optedIn.contains($0.vendorId) && $0.warrantsBanner }
+        let resets = QuotaResetEvent.bannerWorthy(transitions.resets, optedIn: optedIn)
         if !resets.isEmpty {
             deliverResetNotification(for: resets)
         }

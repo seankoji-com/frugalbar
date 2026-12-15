@@ -171,6 +171,29 @@ struct QuotaResetDetectorTests {
         #expect(!event.warrantsBanner)
     }
 
+    @Test("the exhaustion threshold is inclusive at 0.999 and exclusive below it")
+    func exhaustionThresholdBoundary() throws {
+        let atThreshold = try #require(rollover(label: "5H", previous: bar("5H", resetsAt: nil, fraction: 0.999)))
+        #expect(atThreshold.wasExhausted)
+        let below = try #require(rollover(label: "5H", previous: bar("5H", resetsAt: nil, fraction: 0.998)))
+        #expect(!below.wasExhausted)
+    }
+
+    @Test("the delivery list drops an unspent 5H reset, keeps a spent one and a WK one, and honours the opt-in")
+    func deliveryListGate() {
+        func event(_ vendor: VendorIdentifier, _ label: String, exhausted: Bool) -> QuotaResetEvent {
+            QuotaResetEvent(vendorId: vendor, displayName: vendor.displayName, barLabel: label,
+                            resetsAt: now, wasExhausted: exhausted)
+        }
+        let unspent5H = event(.claude, "5H", exhausted: false)
+        let spent5H = event(.claude, "5H", exhausted: true)
+        let week = event(.claude, "WK", exhausted: false)
+        let notOptedIn = event(.openai, "WK", exhausted: true)
+        let delivered = QuotaResetEvent.bannerWorthy(
+            [unspent5H, spent5H, week, notOptedIn], optedIn: [.claude])
+        #expect(delivered == [spent5H, week])
+    }
+
     @Test("longer windows keep their banner whether or not they were spent")
     func longerWindowsKeepBanner() throws {
         let event = try #require(rollover(label: "WK", previous: bar("WK", resetsAt: nil, fraction: 0.3)))
