@@ -18,19 +18,49 @@ public struct QuotaResetEvent: Sendable, Equatable {
     /// often it is re-derived. Optional with a nil default only so callers
     /// that predate it still compile; `QuotaResetDetector` always sets it.
     public let resetsAt: Date?
+    /// True when the previous poll measured this window spent (at the
+    /// exhaustion threshold) or blocked. A window whose earlier reading was
+    /// lost, or never carried a fraction, is not exhausted: absence is not a
+    /// measurement.
+    public let wasExhausted: Bool
 
     public init(
         vendorId: VendorIdentifier,
         displayName: String,
         instanceId: String? = nil,
         barLabel: String,
-        resetsAt: Date? = nil
+        resetsAt: Date? = nil,
+        wasExhausted: Bool = false
     ) {
         self.vendorId = vendorId
         self.displayName = displayName
         self.instanceId = instanceId
         self.barLabel = barLabel
         self.resetsAt = resetsAt
+        self.wasExhausted = wasExhausted
+    }
+
+    /// The label vendors use for a rolling five-hour window.
+    static let fiveHourLabel = "5H"
+
+    /// Whether the reset is worth a banner. A five-hour window rolls over many
+    /// times a day, so announcing every one is noise (owner, 15 Dec 2026); it
+    /// is only news when the window had actually been spent or blocked. Longer
+    /// windows keep their banner. The event is still recorded in the log
+    /// either way: this gates the banner only.
+    public var warrantsBanner: Bool {
+        barLabel != Self.fiveHourLabel || wasExhausted
+    }
+
+    /// The resets that earn a "Reset alerts" banner: those for a provider the
+    /// user opted in, minus unspent 5H rollovers. `AppMain` delivers exactly
+    /// this list, so a test of it covers the delivery gate and not only the
+    /// predicate.
+    public static func bannerWorthy(
+        _ resets: [QuotaResetEvent],
+        optedIn: Set<VendorIdentifier>
+    ) -> [QuotaResetEvent] {
+        resets.filter { optedIn.contains($0.vendorId) && $0.warrantsBanner }
     }
 }
 
@@ -84,7 +114,9 @@ public enum QuotaResetDetector {
                     displayName: currentSnapshot.displayName,
                     instanceId: currentSnapshot.instanceIdOrNil,
                     barLabel: bar.label,
-                    resetsAt: newReset
+                    resetsAt: newReset,
+                    wasExhausted: oldBar.isBlocked
+                        || (oldBar.primaryFraction.map { $0 >= QuotaSnapshot.exhaustionThreshold } ?? false)
                 ))
             }
         }
