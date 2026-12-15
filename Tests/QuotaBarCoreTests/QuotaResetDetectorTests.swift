@@ -129,6 +129,55 @@ struct QuotaResetDetectorTests {
         #expect(await observer.observeTransitions(current: [second], now: later.addingTimeInterval(120)).resets.isEmpty)
     }
 
+    private func rollover(label: String, previous: DualBarMetrics) -> QuotaResetEvent? {
+        let old = now.addingTimeInterval(-30)
+        let new = now.addingTimeInterval(QuotaWindow.fiveHours)
+        var before = previous
+        before.resetsAt = old
+        return QuotaResetDetector.detect(
+            previous: ["claude": snapshot(.claude, bars: [before])],
+            current: ["claude": snapshot(.claude, bars: [bar(label, resetsAt: new, fraction: 0.0)])],
+            now: now).first
+    }
+
+    @Test("a 5H window that was not spent reads as not exhausted and earns no banner")
+    func unspentFiveHourNoBanner() throws {
+        let event = try #require(rollover(label: "5H", previous: bar("5H", resetsAt: nil, fraction: 0.9)))
+        #expect(!event.wasExhausted)
+        #expect(!event.warrantsBanner)
+    }
+
+    @Test("a 5H window that was spent earns a banner")
+    func spentFiveHourBanner() throws {
+        let event = try #require(rollover(label: "5H", previous: bar("5H", resetsAt: nil, fraction: 1.0)))
+        #expect(event.wasExhausted)
+        #expect(event.warrantsBanner)
+    }
+
+    @Test("a 5H window the vendor blocked earns a banner even without a fraction at the cap")
+    func blockedFiveHourBanner() throws {
+        var blocked = bar("5H", resetsAt: nil, fraction: 0.4)
+        blocked.isBlocked = true
+        let event = try #require(rollover(label: "5H", previous: blocked))
+        #expect(event.warrantsBanner)
+    }
+
+    @Test("a 5H window whose earlier reading carried no fraction is not exhausted")
+    func unmeasuredFiveHourNoBanner() throws {
+        var unmeasured = bar("5H", resetsAt: nil)
+        unmeasured.primaryFraction = nil
+        let event = try #require(rollover(label: "5H", previous: unmeasured))
+        #expect(!event.wasExhausted)
+        #expect(!event.warrantsBanner)
+    }
+
+    @Test("longer windows keep their banner whether or not they were spent")
+    func longerWindowsKeepBanner() throws {
+        let event = try #require(rollover(label: "WK", previous: bar("WK", resetsAt: nil, fraction: 0.3)))
+        #expect(!event.wasExhausted)
+        #expect(event.warrantsBanner)
+    }
+
     @Test("a reset event built without a reset time still compiles and compares")
     func resetsAtDefaultsToNil() {
         #expect(QuotaResetEvent(vendorId: .claude, displayName: "Claude", barLabel: "5H").resetsAt == nil)
