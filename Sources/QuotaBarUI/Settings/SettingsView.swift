@@ -456,6 +456,7 @@ public struct SettingsView: View {
                 ClaudeConsoleSettingsSection(monitor: console)
             }
         case .openai:
+            CodexSourcesView(current: store?.snapshots.first(where: { $0.vendorId == .openai })?.codexSourceID)
             OpenAIAccountSettingsView(
                 accountKey: store?.snapshots.first(where: { $0.vendorId == .openai })?.openAIAccountKey
             ) {

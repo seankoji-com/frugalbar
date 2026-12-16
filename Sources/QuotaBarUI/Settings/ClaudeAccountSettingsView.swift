@@ -32,12 +32,17 @@ struct ClaudeAccountSettingsView: View {
                     saveNickname(name, account.id)
                 }
             }
+            Button("Refresh accounts") {
+                NotificationCenter.default.post(name: .frugalbarProviderPreferencesDidChange, object: nil)
+            }
         } header: {
             Text("Claude accounts")
         } footer: {
-            Text("Accounts come from CLI discovery and your configured CLI Proxy hub. Each account keeps its own usage, reset credits and model limits. Nicknames change labels only; account numbers stay the same. Clear a nickname to use its fallback name.")
+            Text("Sign in to Claude Code with CLI discovery enabled on this Mac or add an account to CLI Proxy, then refresh. Hiding stops quota checks and keeps your login and history.")
                 .font(.caption).foregroundStyle(Theme.systemSecondaryText)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .frugalbarAccountInventoryChanged)
+            .receive(on: RunLoop.main)) { _ in reload() }
         .onReceive(NotificationCenter.default.publisher(for: .frugalbarProviderPreferencesDidChange)) { _ in reload() }
     }
 
@@ -56,7 +61,11 @@ private struct ClaudeAccountNicknameView: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(account.fallbackName == "Account \(account.badge)"
                 ? account.fallbackName : "Account \(account.badge) · \(account.fallbackName)")
-            Text(account.sourceLabel).font(.caption).foregroundStyle(Theme.systemSecondaryText)
+            HStack {
+                Text(account.sourceLabel).font(.caption).foregroundStyle(Theme.systemSecondaryText)
+                Spacer()
+                AccountVisibilityButton(id: account.id, aliases: account.historyAliases, name: account.name)
+            }
             HStack {
                 TextField("Nickname for account \(account.badge)", text: $nickname,
                           prompt: Text(account.fallbackName))

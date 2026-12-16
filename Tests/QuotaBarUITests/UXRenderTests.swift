@@ -435,6 +435,26 @@ struct UXRenderTests {
             name: "claude-account-alias-overview", directory: directory)
     }
 
+    @Test func renderAccountVisibility() async throws {
+        let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let suite = "AccountVisibilityRender.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let file = CLIProxyAuthFile(authIndex: "fixture", provider: "codex",
+            email: "work@example.org", idToken: .init(chatgptPlanType: "plus"))
+        CodexSource.saveProxy([file], in: defaults)
+        CodexSource.saveLocal("local", available: true, in: defaults)
+        let work = try #require(CodexSource.proxy(file))
+        AccountVisibility.setHidden(true, id: work.id, aliases: [], in: defaults)
+        try await save(Form {
+            CodexSourcesView(current: CodexSource.identity("local", fallback: "local"), defaults: defaults)
+            AntigravityAccountSettingsView(accounts: [
+                AntigravityAccount(id: "fixture", badge: "1", sourceLabel: "Google", fallbackName: "This Mac", isPrimary: true)
+            ], load: nil, saveNickname: { _, _ in })
+        }.formStyle(.grouped).frame(width: 550, height: 530), name: "account-visibility", directory: directory)
+    }
+
     @Test func renderClaudeAccountConfigurationB1() async throws {
         let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FRUGALBAR_RENDER_DIR"]!)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

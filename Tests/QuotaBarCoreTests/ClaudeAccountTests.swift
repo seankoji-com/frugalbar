@@ -560,6 +560,37 @@ struct ClaudeAccountTests {
         }
     }
 
+    @Test("a hidden account skips quota reads, leaves its sibling visible and restores with its nickname")
+    func hideAndRestoreAccount() async throws {
+        let (defaults, suite) = isolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let fixture = ClaudeAccountFixture()
+        let discovery = ClaudeAccountDiscovery(defaultsSuiteName: suite, proxyConfig: { config }, directCredential: { nil })
+        await withServer(fixture) {
+            let manager = QuotaManager(cachePolicy: CachePolicy(cacheTTL: 0, backgroundRefreshInterval: 120, minPollInterval: 0),
+                providerFactory: { [] },
+                excludedAccounts: { AccountVisibility.excludedInstances(in: UserDefaults(suiteName: suite)!) },
+                claudeProviderFactory: { await discovery.providers(now: now) })
+            let a = ClaudeAccountFixture.id(ClaudeAccountFixture.accountA)
+            let b = ClaudeAccountFixture.id(ClaudeAccountFixture.accountB)
+            #expect(await manager.forceRefresh().count == 2)
+            ClaudeAccountStore.setNickname("Work", for: a, in: defaults)
+            let count = fixture.count("a", containing: "usage")
+            await MainActor.run {
+                AccountVisibility.setHidden(true, id: a, aliases: [], in: UserDefaults(suiteName: suite)!)
+            }
+            #expect(await manager.cachedSnapshots()[a] == nil)
+            #expect(await manager.sortedSnapshots().map(\.id) == [b])
+            #expect(await manager.forceRefresh()[b]?.row1?.primaryFraction == 0.72)
+            #expect(fixture.count("a", containing: "usage") == count)
+            await MainActor.run {
+                AccountVisibility.setHidden(false, id: a, aliases: [], in: UserDefaults(suiteName: suite)!)
+            }
+            #expect(await manager.forceRefresh()[a]?.displayName == "Work")
+            #expect(fixture.count("a", containing: "usage") > count)
+        }
+    }
+
     @Test("hiding Claude prevents inventory, profile and quota reads")
     func hiddenVendorSkipsDiscovery() async {
         let fixture = ClaudeAccountFixture()

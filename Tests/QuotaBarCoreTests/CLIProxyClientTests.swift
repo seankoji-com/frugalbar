@@ -4,6 +4,49 @@ import Foundation
 
 @Suite("CLIProxyClient tests", .serialized)
 struct CLIProxyClientTests {
+    @Test("a hidden alias follows the primary Antigravity account across all three pools")
+    @MainActor func hiddenAccountAliases() throws {
+        let suite = "AccountAliases.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let primary = AntigravityAccount(id: "agy-account:new", badge: "1", sourceLabel: "Google",
+            fallbackName: "This Mac", isPrimary: true, historyAliases: ["agy-account:old"])
+        _ = AntigravityAccountStore.saveDiscovered([primary], in: defaults)
+        AccountVisibility.setHidden(true, id: "agy-account:old", aliases: [], in: defaults)
+        let excluded = AccountVisibility.excludedInstances(in: defaults)
+        for pool in [GeminiQuotaProvider.Allowance.gemini, .claude, .argon] {
+            #expect(excluded.contains(primary.poolInstanceID(for: pool)))
+        }
+        AccountVisibility.setHidden(false, id: primary.id, aliases: primary.historyAliases, in: defaults)
+        #expect(AccountVisibility.excludedInstances(in: defaults).isEmpty)
+    }
+
+    @Test("Codex skips hidden and disabled routes and merges this Mac with its matching proxy")
+    @MainActor func codexVisibility() throws {
+        let suite = "CodexVisibility.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let files = [
+            CLIProxyAuthFile(authIndex: "disabled", provider: "codex", disabled: true),
+            CLIProxyAuthFile(authIndex: "other", provider: "claude"),
+            CLIProxyAuthFile(authIndex: "a", provider: "codex", idToken: .init(chatgptAccountId: "one")),
+            CLIProxyAuthFile(authIndex: "b", provider: "openai", idToken: .init(chatgptAccountId: "two"))
+        ]
+        CodexSource.saveProxy(files, in: defaults)
+        CodexSource.saveLocal("one", available: true, in: defaults)
+        let sources = CodexSource.all(in: defaults)
+        try #require(sources.count == 2)
+        #expect(sources[0].label.contains("This Mac"))
+        #expect(sources[0].id == CodexSource.identity("one", fallback: "local"))
+        AccountVisibility.setHidden(true, id: sources[0].id, aliases: [], in: defaults)
+        #expect(try CodexSource.select(files, excluding: AccountVisibility.hidden(in: defaults)).authIndex == "b")
+        #expect(throws: ProviderError(CodexSource.allHidden)) {
+            try CodexSource.select(files, excluding: Set(sources.map(\.id)))
+        }
+        AccountVisibility.setHidden(false, id: sources[0].id, aliases: [], in: defaults)
+        #expect(try CodexSource.select(files, excluding: AccountVisibility.hidden(in: defaults)).authIndex == "a")
+    }
+
 
     @Test("base64url replaces + and / and strips =")
     func base64urlEncoding() {
