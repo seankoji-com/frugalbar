@@ -32,10 +32,13 @@ struct AntigravityAccountSettingsView: View {
                     saveNickname(name, account.id)
                 }
             }
+            Button("Refresh accounts") {
+                NotificationCenter.default.post(name: .frugalbarProviderPreferencesDidChange, object: nil)
+            }
         } header: {
             Text("Antigravity accounts")
         } footer: {
-            Text("Accounts come from this Mac's Google OAuth login and your configured CLI Proxy hub. Each account shows its own published Gemini, Claude/GPT and Argon pools. Nicknames change labels only; account numbers stay the same. Clear a nickname to use its fallback name.")
+            Text("Sign in with Google on this Mac or add an account to CLI Proxy, then refresh. Hiding stops quota checks and keeps your login and history.")
                 .font(.caption)
                 .foregroundStyle(Theme.systemSecondaryText)
         }
@@ -62,7 +65,11 @@ private struct AntigravityAccountNicknameView: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(account.fallbackName == "Account \(account.badge)"
                 ? account.fallbackName : "Account \(account.badge) · \(account.fallbackName)")
-            Text(account.sourceLabel).font(.caption).foregroundStyle(Theme.systemSecondaryText)
+            HStack {
+                Text(account.sourceLabel).font(.caption).foregroundStyle(Theme.systemSecondaryText)
+                Spacer()
+                AccountVisibilityButton(id: account.id, aliases: account.historyAliases, name: account.name)
+            }
             HStack {
                 TextField("Nickname for Antigravity account \(account.badge)", text: $nickname,
                           prompt: Text(account.fallbackName))

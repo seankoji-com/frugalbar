@@ -18,6 +18,7 @@ public actor QuotaManager {
             vendor == .devpass ? nil : SubscriptionCycleStore.cycle(for: vendor)
         },
         displayPreferences: { CredentialStore.providerDisplayPreferences },
+        excludedAccounts: { AccountVisibility.excludedInstances() },
         geminiCreditLookup: { GeminiAPICreditStore.load() },
         geminiAccountCreditLookup: { GeminiAPICreditStore.loadAll() },
         claudeProviderFactory: { await ClaudeAccountDiscovery.shared.providers() },
@@ -54,6 +55,7 @@ public actor QuotaManager {
     private let antigravityProviderFactory: (@Sendable () async -> [any QuotaProvider])?
     private let goAccountDiscovery: (@Sendable (Set<VendorIdentifier>, Bool, TimeInterval) async -> [VendorIdentifier: [any QuotaProvider]])?
     private let cycleLookup: @Sendable (VendorIdentifier) -> SubscriptionCycle?
+    private let excludedAccounts: @Sendable () -> Set<String>
     private let displayPreferences: @Sendable () -> ProviderDisplayPreferences
     /// The configured Gemini API credit, read on every snapshot read rather
     /// than stored in the cache: it is user-typed data, so a preference change
@@ -122,6 +124,7 @@ public actor QuotaManager {
         // canonical order and reads no preference store, so a test sees
         // exactly the providers its factory serves.
         displayPreferences: @escaping @Sendable () -> ProviderDisplayPreferences = { .default },
+        excludedAccounts: @escaping @Sendable () -> Set<String> = { [] },
         // Also like `cycleLookup`: no test should observe (or race against)
         // the process-wide preference store unless it injects one. `.shared`
         // opts into the live store above.
@@ -158,6 +161,7 @@ public actor QuotaManager {
         self.goAccountDiscovery = goAccountDiscovery
         self.cycleLookup = cycleLookup
         self.displayPreferences = displayPreferences
+        self.excludedAccounts = excludedAccounts
         self.geminiCreditLookup = geminiCreditLookup
         self.geminiAccountCreditLookup = geminiAccountCreditLookup
         self.monthlyCreditConnection = monthlyCreditConnection
@@ -271,11 +275,13 @@ public actor QuotaManager {
     /// through this, so the fresh-cache fast path cannot return a provider the
     /// user just hid, or one the vendor has stopped metering.
     private func visibleCache() -> [String: QuotaSnapshot] {
+        let excluded = excludedAccounts()
         let hidden = displayPreferences().hidden
         let credit = geminiCreditLookup()
         let accountCredits = geminiAccountCreditLookup()
         return cache.filter {
-            !hidden.contains($0.value.snapshot.vendorId) && !Self.isHiddenReading($0.value.snapshot)
+            !excluded.contains($0.key) && !excluded.contains($0.value.snapshot.codexSourceID ?? "")
+                && !hidden.contains($0.value.snapshot.vendorId) && !Self.isHiddenReading($0.value.snapshot)
         }
             .mapValues { Self.attachingGeminiCredit(to: $0.snapshot, credit: credit, accountCredits: accountCredits) }
     }
@@ -354,12 +360,8 @@ public actor QuotaManager {
     ///   3. Exhausted — last regardless of reset, because a spent vendor is
     ///      not somewhere to send work however soon it refills.
     public func sortedSnapshots() -> [QuotaSnapshot] {
-        let credit = geminiCreditLookup()
-        let accountCredits = geminiAccountCreditLookup()
         return Self.arrange(
-            cache.values.map { Self.attachingGeminiCredit(to: $0.snapshot, credit: credit,
-                                                          accountCredits: accountCredits) }
-                .filter { !Self.isHiddenReading($0) },
+            Array(visibleCache().values),
             preferences: displayPreferences(),
             instanceOrder: instanceOrder
         )
@@ -722,7 +724,16 @@ public actor QuotaManager {
                 cache[key] = nil
             }
         }
-        let providers: [any QuotaProvider] = allProviders.filter { !hidden.contains($0.vendorId) }
+        let excluded = excludedAccounts()
+        // The single ChatGPT slot can switch accounts. Its old poll clock
+        // and stale reading must not be applied to a different account.
+        let slot = VendorIdentifier.openai.rawValue
+        if let source = cache[slot]?.snapshot.codexSourceID, excluded.contains(source) {
+            cache[slot] = nil
+        }
+        let providers: [any QuotaProvider] = allProviders.filter {
+            !hidden.contains($0.vendorId) && !excluded.contains($0.instanceID)
+        }
         // A workspace that was removed (or disabled) must not linger in the
         // cache. Only the multi-instance vendor is pruned here: a single
         // instance's absence from the provider list is not proof it was
@@ -968,6 +979,10 @@ public actor QuotaManager {
         for provider in providersToFetch {
             let id = provider.instanceID
             guard var snap = results[id] else { continue }
+            if snap.status.unavailableReason == CodexSource.allHidden {
+                cache[id] = nil
+                continue
+            }
             if deadlineFailures.contains(id) {
                 snap.monthlyAPICredit = cache[id]?.snapshot.monthlyAPICredit
                 snap.monthlyAPICredit?.refreshFailed = true
@@ -1195,6 +1210,7 @@ public actor QuotaManager {
             rebuilt.openAIMonthlyCreditStatus = updated.openAIMonthlyCreditStatus
             rebuilt.openAIMonthlyCreditReadAt = updated.openAIMonthlyCreditReadAt
             rebuilt.openAIAccountKey = updated.openAIAccountKey
+            rebuilt.codexSourceID = updated.codexSourceID
             rebuilt.claudeAccount = updated.claudeAccount
             rebuilt.antigravityAccount = updated.antigravityAccount
             rebuilt.resetCreditExpiries = updated.resetCreditExpiries
@@ -1272,6 +1288,7 @@ public actor QuotaManager {
         rebuilt.openAIMonthlyCreditStatus = updated.openAIMonthlyCreditStatus
         rebuilt.openAIMonthlyCreditReadAt = updated.openAIMonthlyCreditReadAt
         rebuilt.openAIAccountKey = updated.openAIAccountKey
+        rebuilt.codexSourceID = updated.codexSourceID
         rebuilt.claudeAccount = updated.claudeAccount
         rebuilt.antigravityAccount = updated.antigravityAccount
         rebuilt.resetCreditExpiries = updated.resetCreditExpiries

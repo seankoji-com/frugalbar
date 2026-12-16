@@ -3425,6 +3425,24 @@ struct ProviderHTTPTests {
         #expect(snap.status == .unavailable(.notConfigured))
     }
 
+    @Test("a hidden proxy cannot suppress the visible direct Codex error")
+    @MainActor func hiddenCodexFallback() async throws {
+        let config = CLIProxyConfig(url: try #require(URL(string: "http://hub.test:8317")), managementKey: "fixture")
+        let id = CodexSource.identity(nil, fallback: "proxy|hidden-fixture")
+        AccountVisibility.setHidden(true, id: id, aliases: [])
+        defer { AccountVisibility.setHidden(false, id: id, aliases: []) }
+        let provider = OpenAIQuotaProvider(accountID: "visible", cliProxyConfig: config, directCredential: { "fixture" })
+        let snap = try await withStubbedHTTP({ request in
+            if request.url?.path == "/v0/management/auth-files" {
+                return canned(body: #"{"files":[{"provider":"codex","auth_index":"hidden-fixture"}]}"#)
+            }
+            #expect(request.url?.host == "chatgpt.com")
+            return canned(status: 401, body: "{}")
+        }) { try await provider.fetchSnapshot() }
+        #expect(snap.status.unavailableReason == .credentialRejected)
+        #expect(URLProtocolStub.requestCount == 2)
+    }
+
     /// The same shape as the Claude case above: the local Codex session is a
     /// separate credential from the proxy's, so one being throttled must not
     /// blank the row when the other can still be read.

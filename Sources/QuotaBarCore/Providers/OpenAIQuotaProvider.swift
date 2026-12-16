@@ -60,8 +60,10 @@ public final class OpenAIQuotaProvider: QuotaProvider, Sendable {
             let enabled = await MainActor.run { OpenAIMonthlyCreditSession.shared.isEnabled }
             guard enabled,
                   let token = await direct().flatMap({ $0.isEmpty ? nil : $0 }) else { return nil }
+            let localID = await CredentialStore.openAIAccountIDAsync()
+            guard !AccountVisibility.hidden().contains(CodexSource.identity(accountID ?? localID, fallback: "local")) else { return nil }
             return await Self.fetchSubscriptionPeriodEnd(
-                token: token, accountID: accountID)
+                token: token, accountID: accountID ?? localID)
         }
     }
 
@@ -267,13 +269,19 @@ public final class OpenAIQuotaProvider: QuotaProvider, Sendable {
 
     private func fetchUsageSnapshot(now: Date) async throws -> QuotaSnapshot {
         if let injectedToken = accessToken, !injectedToken.isEmpty {
-            return try await fetchSnapshotDirect(token: injectedToken, now: now)
+            return try await fetchSnapshotDirect(token: injectedToken, localID: await CredentialStore.openAIAccountIDAsync(), now: now)
         }
         if accessToken != nil {
             return unavailable(.notConfigured)
         }
 
         let proxyConfig = cliProxyConfig ?? (TestHost.isActive ? nil : CLIProxyClient.discoverConfig())
+        let localID = await CredentialStore.openAIAccountIDAsync()
+        let localToken = await directCredential().flatMap { $0.isEmpty ? nil : $0 }
+        if !TestHost.isActive {
+            CodexSource.saveLocal(localID, available: localToken != nil || localID != nil)
+            if proxyConfig == nil { CodexSource.saveProxy([]) }
+        }
         // See `ClaudeQuotaProvider.fetchSnapshot(now:)` for why a proxy failure
         // is not this provider's answer: the local Codex session is a separate
         // credential, and a 429 on the proxy's account token must not hide a
@@ -281,7 +289,7 @@ public final class OpenAIQuotaProvider: QuotaProvider, Sendable {
         var proxyFailure: UnavailableReason?
         if let proxyConfig {
             do {
-                return try await fetchSnapshotViaProxy(config: proxyConfig, now: now)
+                return try await fetchSnapshotViaProxy(config: proxyConfig, localID: localID, localToken: localToken, now: now)
             } catch let error as ProviderError {
                 proxyFailure = error.reason
             } catch {
@@ -290,12 +298,19 @@ public final class OpenAIQuotaProvider: QuotaProvider, Sendable {
             }
         }
 
-        guard let token = await directCredential().flatMap({ $0.isEmpty ? nil : $0 }) else {
+        guard let token = localToken else {
             return unavailable(proxyFailure ?? .notConfigured)
         }
+        let source = CodexSource.identity(accountID ?? localID, fallback: "local")
+        guard !AccountVisibility.hidden().contains(source) else {
+            if let proxyFailure, proxyFailure != .notConfigured { return unavailable(proxyFailure) }
+            return unavailable(CodexSource.allHidden)
+        }
+        // An excluded route never attempted a read and has no failure to report.
+        if proxyFailure == CodexSource.allHidden { proxyFailure = nil }
         let direct: QuotaSnapshot
         do {
-            direct = try await fetchSnapshotDirect(token: token, now: now)
+            direct = try await fetchSnapshotDirect(token: token, localID: localID, now: now)
         } catch let error as ProviderError {
             return unavailable(proxyFailure ?? error.reason)
         }
@@ -305,7 +320,7 @@ public final class OpenAIQuotaProvider: QuotaProvider, Sendable {
         return direct
     }
 
-    private func fetchSnapshotViaProxy(config: CLIProxyConfig, now: Date) async throws -> QuotaSnapshot {
+    private func fetchSnapshotViaProxy(config: CLIProxyConfig, localID: String?, localToken: String?, now: Date) async throws -> QuotaSnapshot {
         let (response, account) = try await CLIProxyClient.fetchCodexUsage(config: config, now: now)
         let host = config.url.host ?? "proxy"
         let accountPlan = account.idToken?.chatgptPlanType ?? account.idToken?.planType
@@ -316,20 +331,21 @@ public final class OpenAIQuotaProvider: QuotaProvider, Sendable {
             cliSource: "CLI Proxy (\(host))",
             now: now
         )
+        snapshot.codexSourceID = CodexSource.proxy(account)?.id
         // The proxy's usage call carries only the count. The credit expiries
         // come from a second endpoint; read it with this Mac's own token when
         // one exists, because the management API does not expose that path.
         if (snapshot.resetCreditsAvailable ?? 0) > 0,
-           let direct = await directCredential() {
+           account.idToken?.chatgptAccountId != nil || !AccountVisibility.hidden().contains(CodexSource.identity(localID, fallback: "local")),
+           let direct = localToken {
             snapshot.resetCreditExpiries = await fetchResetCreditExpiries(
                 token: direct, accountID: account.idToken?.chatgptAccountId)
         }
         return snapshot
     }
 
-    private func fetchSnapshotDirect(token: String, now: Date) async throws -> QuotaSnapshot {
-        let discoveredAccountID = await CredentialStore.openAIAccountIDAsync()
-        let accountID = self.accountID ?? discoveredAccountID
+    private func fetchSnapshotDirect(token: String, localID: String?, now: Date) async throws -> QuotaSnapshot {
+        let accountID = self.accountID ?? localID
         var headers: [String: String] = [:]
         if let accountID { headers["chatgpt-account-id"] = accountID }
 
@@ -424,6 +440,7 @@ public final class OpenAIQuotaProvider: QuotaProvider, Sendable {
         snapshot.resetCreditsApplicable = applicableCredits
         snapshot.resetCreditExpiries = resetCreditExpiries
         snapshot.openAIAccountKey = accountKey
+        snapshot.codexSourceID = CodexSource.identity(accountID, fallback: "local")
         snapshot.apiCredits = Self.apiCredits(from: response.credits, grant: preferences?.creditGrant)
         return snapshot
     }

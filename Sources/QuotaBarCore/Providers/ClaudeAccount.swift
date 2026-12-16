@@ -90,6 +90,7 @@ public enum ClaudeAccountStore {
         }.sorted { (Int($0.badge) ?? 0) < (Int($1.badge) ?? 0) }
         if let data = try? JSONEncoder().encode(result), defaults.data(forKey: accountsKey) != data {
             defaults.set(data, forKey: accountsKey)
+            NotificationCenter.default.post(name: .frugalbarAccountInventoryChanged, object: nil)
         }
         defaults.set(badges, forKey: badgesKey)
         defaults.set(aliases, forKey: aliasesKey)

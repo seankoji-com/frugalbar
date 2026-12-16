@@ -1102,11 +1102,8 @@ public enum CLIProxyClient {
         }
 
         let files = try decodeAuthFiles(from: authData)
-        guard let codexAccount = files.first(where: {
-            ($0.disabled != true) && ($0.provider.lowercased() == "codex" || $0.provider.lowercased() == "openai")
-        }) else {
-            throw ProviderError(.notConfigured)
-        }
+        if !TestHost.isActive { CodexSource.saveProxy(files) }
+        let codexAccount = try CodexSource.select(files, excluding: AccountVisibility.hidden())
 
         let apiCallURL = managementURL(path: "api-call", base: config.url)
         var headers: [String: String] = [

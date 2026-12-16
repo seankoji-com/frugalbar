@@ -114,6 +114,33 @@ private actor AutomaticFetchGate {
 // MARK: - Suite
 
 struct QuotaManagerTests {
+    @Test("hiding the current Codex source switches inside the poll floor and hiding all clears the row")
+    func codexSwitchInsideFloor() async throws {
+        struct SourceProvider: QuotaProvider {
+            let vendorId: VendorIdentifier = .openai
+            let displayName = "Codex"
+            let category: MetricCategory = .aiSubscriptions
+            let phase: InvocationCounter
+            func fetchSnapshot() async throws -> QuotaSnapshot {
+                if phase.value == 2 { return unavailable(CodexSource.allHidden) }
+                var snap = try await StubProvider(vendorId: .openai, behavior: .succeed(.none)).fetchSnapshot()
+                snap.codexSourceID = phase.value == 0 ? "a" : "b"
+                return snap
+            }
+        }
+        let phase = InvocationCounter()
+        let manager = QuotaManager(providerFactory: { [SourceProvider(phase: phase)] },
+            excludedAccounts: { phase.value > 2 ? [] : Set(["a", "b"].prefix(phase.value)) })
+        #expect(await manager.forceRefresh().values.first?.codexSourceID == "a")
+        phase.increment()
+        #expect(await manager.cachedSnapshots().isEmpty)
+        #expect(await manager.forceRefresh().values.first?.codexSourceID == "b")
+        phase.increment()
+        #expect(await manager.forceRefresh().isEmpty)
+        phase.increment()
+        #expect(await manager.sortedSnapshots().isEmpty)
+    }
+
 
     @Test("the provider deadline preserves a measured snapshot while optional work hangs")
     func providerDeadlineKeepsPublishedReading() async throws {
