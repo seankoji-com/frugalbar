@@ -87,7 +87,7 @@ struct StrataUsageRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint("Opens recorded usage in History")
-        .help("6 hours in 15-minute intervals, ending \(chart.end.formatted(date: .abbreviated, time: .shortened))")
+        .help("6 hours in \(Int(chart.bucketDuration / 60))-minute intervals, ending \(chart.end.formatted(date: .abbreviated, time: .shortened))")
     }
 
     private var metricPicker: some View {
@@ -162,9 +162,10 @@ struct StrataUsageRow: View {
         .accessibilityHint("Opens recorded usage in History")
     }
 
-    // The exporter runs every 15 minutes. Allow one missed run before flagging its age.
+    // The exporter runs once per chart interval. Allow one missed run before flagging its age.
+    // An exporter not yet reinstalled still writes 15-minute intervals and runs that often.
     private var exportIsOld: Bool {
-        report.map { now.timeIntervalSince($0.generatedAt) >= 2 * 900 } ?? false
+        report.map { now.timeIntervalSince($0.generatedAt) >= 2 * ($0.chart?.bucketDuration ?? 300) } ?? false
     }
 
     private var captionColor: Color {

@@ -1,7 +1,7 @@
 import SwiftUI
 import QuotaBarCore
 
-/// Total tokens or requests per 15-minute interval, as a stacked area: Qwen4 below,
+/// Total tokens or requests per interval, as a stacked area: Qwen4 below,
 /// what was offloaded to DSF (a context too large for Qwen4, or Qwen4 busy) above.
 /// The top edge is the total, so the height reads against the peak line. An interval
 /// whose figures are unknown leaves a gap rather than a zero.
@@ -107,7 +107,29 @@ struct QwenStackedAreaChart: View {
 
     private var legend: Legend { Self.legend(chart, metric: metric) }
 
+    static func coverageNote(_ chart: StrataUsageReport.Chart, metric: StrataUsageMetric) -> String? {
+        guard metric == .tokens else { return nil }
+        let missing = chart.buckets.filter { $0.tokens == nil }
+        guard !missing.isEmpty else { return nil }
+        let requests = missing.reduce(Decimal.zero) { $0 + Decimal($1.requests) }
+        let count = requests == 1 ? "1 request" : "\(requests.formatted()) requests"
+        return "* Incomplete token counts. Shaded intervals omit \(count)."
+    }
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            graph
+            if let note = Self.coverageNote(chart, metric: metric),
+               chart.buckets.contains(where: { ($0.tokens ?? 0) > 0 }) {
+                Text(note)
+                    .font(.system(size: 9))
+                    .foregroundStyle(Theme.onSurfaceVariant)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @ViewBuilder private var graph: some View {
         let points = points
         if let peak = points.compactMap({ $0?.total }).max(), peak > 0 {
             let scale = max(1, peak * 1.14)
@@ -125,7 +147,7 @@ struct QwenStackedAreaChart: View {
                     .frame(width: sideWidth, height: plotHeight, alignment: .topLeading)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(metric.rawValue) served by Qwen4 and offloaded to DSF, 15-minute intervals from \(chart.start.formatted(timeStyle)) to \(chart.end.formatted(timeStyle))")
+            .accessibilityLabel("\(metric.rawValue) served by Qwen4 and offloaded to DSF, \(Int(chart.bucketDuration / 60))-minute intervals from \(chart.start.formatted(timeStyle)) to \(chart.end.formatted(timeStyle))")
             .accessibilityValue(spokenSummary(peak: peak, latest: caption(points.count - 1, points: points)))
         } else {
             Text(chart.buckets.allSatisfy { $0.requests == 0 }
@@ -166,6 +188,12 @@ struct QwenStackedAreaChart: View {
         Canvas { context, size in
             let base = size.height - 2
             let slot = size.width / Double(points.count)
+            if metric == .tokens {
+                for index in points.indices where points[index] == nil {
+                    let rect = CGRect(x: CGFloat(index) * slot, y: 0, width: slot, height: base)
+                    context.fill(Path(rect), with: .color(Theme.outline.opacity(0.15)))
+                }
+            }
             drawHalfHourMarkers(in: context, chart: chart, size: size, base: base)
             var runs: [[(x: CGFloat, local: CGFloat, total: CGFloat)]] = []
             for (index, point) in points.enumerated() {
@@ -300,7 +328,7 @@ struct QwenStackedAreaChart: View {
     }
 
     private func boundaryTime(_ index: Int) -> Date {
-        chart.start.addingTimeInterval(Double(index) * StrataUsageReport.Chart.bucketDuration)
+        chart.start.addingTimeInterval(Double(index) * chart.bucketDuration)
     }
 
     private func caption(_ index: Int, points: [Point?]) -> String {

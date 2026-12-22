@@ -26,11 +26,34 @@ struct StrataUsageReportTests {
         #expect(decoded.buckets[0].cacheRate == nil)
         #expect(decoded.buckets[1].cacheRate == 0.35)
         #expect(decoded.buckets[2].tokens == 80)
+        let inputOnly = chart.replacingOccurrences(of: #""tokens":80"#, with: #""tokens":60"#)
+        #expect(decode("", chart: inputOnly)?.chart?.buckets[2].tokens == 60)
+        #expect(decode("", chart: chart.replacingOccurrences(of: #""tokens":80"#, with: #""tokens":59"#)) == nil)
         #expect(decoded.buckets[2].cacheRate == nil)
         #expect(decode("")?.chart == nil)
         #expect(decode("", chart: chart.replacingOccurrences(of: "11:00:00Z", with: "10:45:00Z")) == nil)
         #expect(decode("", chart: chart.replacingOccurrences(of: "Tokens\":35", with: "Tokens\":101")) == nil)
         #expect(decode("", chart: chart.replacingOccurrences(of: measured + ",", with: "")) == nil)
+    }
+
+    @Test func chartReadsFiveMinuteAndEarlierQuarterHourIntervals() throws {
+        let empty = #"{"requests":0,"tokens":0,"inputTokens":null,"cachedInputTokens":null}"#
+        func chart(_ count: Int, end: String = "2026-12-02T11:00:00Z") -> String {
+            #"{"end":"\#(end)","buckets":["# + Array(repeating: empty, count: count).joined(separator: ",") + "]}"
+        }
+
+        let five = try #require(decode("", chart: chart(72))?.chart)
+        #expect(five.bucketDuration == 300)
+        #expect(five.end.timeIntervalSince(five.start) == 6 * 3_600)
+        let quarter = try #require(decode("", chart: chart(24))?.chart)
+        #expect(quarter.bucketDuration == 900)
+        #expect(quarter.end.timeIntervalSince(quarter.start) == 6 * 3_600)
+
+        #expect(decode("", chart: chart(0)) == nil)
+        #expect(decode("", chart: chart(48)) == nil)
+        // The newest complete 5-minute interval ends less than 5 minutes before the window does.
+        #expect(decode("", chart: chart(72, end: "2026-12-02T10:55:00Z")) == nil)
+        #expect(decode("", chart: chart(72, end: "2026-12-02T10:57:00Z")) == nil)
     }
 
     @Test func routingSplitIsMeasuredNeverInferred() throws {

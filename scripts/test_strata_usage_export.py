@@ -29,19 +29,26 @@ NOW = datetime(2026, 12, 2, 13, tzinfo=timezone.utc)
 
 
 class StrataUsageExportTests(unittest.TestCase):
-    def test_chart_requires_complete_quarters_and_recorded_cache_counts(self):
+    def test_chart_requires_complete_intervals_and_recorded_cache_counts(self):
         empty = {"requests": 0, "tokens": 0, "inputTokens": None, "cachedInputTokens": None}
         measured = {"requests": 1, "tokens": 80, "inputTokens": 60, "cachedInputTokens": 0}
-        chart = {"end": REPORT["windowEnd"], "buckets": [measured] + [empty] * 23}
+        chart = {"end": REPORT["windowEnd"], "buckets": [measured] + [empty] * 71}
 
         def usable(candidate):
             return exporter.usable_report(json.dumps(dict(REPORT, chart=candidate)).encode(), NOW)
 
         self.assertTrue(usable(chart))
-        self.assertTrue(usable(dict(chart, buckets=[dict(measured, cachedInputTokens=None)] + [empty] * 23)))
+        self.assertTrue(usable(dict(chart, buckets=[dict(measured, tokens=60)] + [empty] * 71)))
+        self.assertFalse(usable(dict(chart, buckets=[dict(measured, tokens=59)] + [empty] * 71)))
+        self.assertTrue(usable(dict(chart, buckets=[dict(measured, cachedInputTokens=None)] + [empty] * 71)))
         self.assertFalse(usable(dict(chart, buckets=chart["buckets"][1:])))
-        self.assertFalse(usable(dict(chart, end="2026-12-02T11:45:00Z")))
-        self.assertFalse(usable(dict(chart, buckets=[dict(measured, cachedInputTokens=61)] + [empty] * 23)))
+        self.assertFalse(usable(dict(chart, end="2026-12-02T11:55:00Z")))
+        self.assertFalse(usable(dict(chart, buckets=[dict(measured, cachedInputTokens=61)] + [empty] * 71)))
+
+    def test_sql_bins_and_exporter_expect_five_minute_intervals(self):
+        sql = SCRIPT.with_name(exporter.SQL_NAME).read_text()
+        intervals = re.findall(r"'(\d+) minutes'", sql)
+        self.assertEqual(intervals, ["5"] * 4)
 
     def test_chart_routing_split_must_fit_inside_the_interval_total(self):
         empty = {"requests": 0, "localRequests": 0, "tokens": 0, "inputTokens": None, "cachedInputTokens": None}
@@ -49,7 +56,7 @@ class StrataUsageExportTests(unittest.TestCase):
         older = {key: value for key, value in measured.items() if key != "localRequests"}
 
         def usable(first):
-            chart = {"end": REPORT["windowEnd"], "buckets": [first] + [empty] * 23}
+            chart = {"end": REPORT["windowEnd"], "buckets": [first] + [empty] * 71}
             return exporter.usable_report(json.dumps(dict(REPORT, chart=chart)).encode(), NOW)
 
         self.assertTrue(usable(measured))
@@ -71,7 +78,7 @@ class StrataUsageExportTests(unittest.TestCase):
                      "inputTokens": None, "cachedInputTokens": None}
 
         def usable(first):
-            chart = {"end": REPORT["windowEnd"], "buckets": [first] + [empty] * 23}
+            chart = {"end": REPORT["windowEnd"], "buckets": [first] + [empty] * 71}
             return exporter.usable_report(json.dumps(dict(REPORT, chart=chart)).encode(), NOW)
 
         self.assertTrue(usable(measured))
@@ -127,7 +134,9 @@ class StrataUsageExportTests(unittest.TestCase):
         self.assertFalse(usable(*many, *[row("review-free", f"offload-deployment-{n:04}-" + "y" * 200)
                                          for n in range(300)]))
         self.assertFalse(usable(row("another-route", "strata-another-route")))
-        self.assertFalse(exporter.usable_report(RAW.replace(b"null", b"0"), NOW))
+        self.assertTrue(exporter.usable_report(RAW.replace(b"null", b"0"), NOW))
+        for invalid in (b"-1", b"false", b"0.0"):
+            self.assertFalse(exporter.usable_report(RAW.replace(b"null", invalid), NOW))
         self.assertFalse(exporter.usable_report(RAW, datetime(2026, 12, 2, 11, tzinfo=timezone.utc)))
 
     def test_sql_exporter_and_app_decoder_agree_on_the_route_table(self):
@@ -234,7 +243,7 @@ class StrataUsageExportTests(unittest.TestCase):
             self.assertTrue(job["RunAtLoad"])
             self.assertNotIn("StartInterval", job)
             self.assertEqual(job["StartCalendarInterval"],
-                             [{"Minute": m} for m in (1, 16, 31, 46)])
+                             [{"Minute": m} for m in range(1, 60, 5)])
             self.assertEqual((support / exporter.SQL_NAME).read_bytes(),
                              SCRIPT.with_name(exporter.SQL_NAME).read_bytes())
             self.assertEqual(run.call_args.args[0][1], "bootstrap")

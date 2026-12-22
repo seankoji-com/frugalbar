@@ -36,11 +36,10 @@ enum StrataUsageMetric: String, CaseIterable, Identifiable {
 
 extension StrataUsageReport.Chart {
     /// Interval boundaries, counted from the chart's start, that fall on a local :00 or
-    /// :30. The chart ends on a 15-minute boundary, so these are every other boundary,
-    /// but which ones depends on where it ends, and on the zone for a quarter-hour offset.
+    /// :30. Which boundaries those are depends on where it ends, and on the zone for a quarter-hour offset.
     func halfHourBoundaries(calendar: Calendar = .current) -> [Int] {
         (1..<buckets.count).filter { index in
-            let boundary = start.addingTimeInterval(Double(index) * Self.bucketDuration)
+            let boundary = start.addingTimeInterval(Double(index) * bucketDuration)
             return calendar.component(.minute, from: boundary) % 30 == 0
         }
     }
@@ -102,7 +101,7 @@ struct StrataUsageChart: View {
                     .offset(y: ordinate(peak, scale: scale, height: plotHeight) - plotHeight / 2)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(metric.rawValue), 15-minute intervals from \(chart.start.formatted(timeStyle)) to \(chart.end.formatted(timeStyle))")
+            .accessibilityLabel("\(metric.rawValue), \(Int(chart.bucketDuration / 60))-minute intervals from \(chart.start.formatted(timeStyle)) to \(chart.end.formatted(timeStyle))")
             .accessibilityValue("Peak \(metric.format(peak)). Latest interval \(intervalCaption(values.count - 1, value: values.last ?? nil))")
         } else {
             Text(chart.buckets.allSatisfy { $0.requests == 0 }
@@ -224,7 +223,7 @@ struct StrataUsageChart: View {
     }
 
     private func boundaryTime(_ index: Int) -> Date {
-        chart.start.addingTimeInterval(Double(index) * StrataUsageReport.Chart.bucketDuration)
+        chart.start.addingTimeInterval(Double(index) * chart.bucketDuration)
     }
 
     private func intervalCaption(_ index: Int, value: Double?) -> String {

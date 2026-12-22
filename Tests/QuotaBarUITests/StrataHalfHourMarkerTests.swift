@@ -4,9 +4,9 @@ import QuotaBarCore
 @testable import QuotaBarUI
 
 struct StrataHalfHourMarkerTests {
-    private func chart(endingAt end: String) throws -> StrataUsageReport.Chart {
+    private func chart(endingAt end: String, count: Int = 24) throws -> StrataUsageReport.Chart {
         let empty = #"{"requests":0,"tokens":0,"inputTokens":null,"cachedInputTokens":null}"#
-        let buckets = Array(repeating: empty, count: 24).joined(separator: ",")
+        let buckets = Array(repeating: empty, count: count).joined(separator: ",")
         let formatter = ISO8601DateFormatter()
         let chartEnd = try #require(formatter.date(from: end))
         let windowEnd = formatter.string(from: chartEnd.addingTimeInterval(60))
@@ -35,6 +35,14 @@ struct StrataHalfHourMarkerTests {
         let quarterPast = try chart(endingAt: "2026-12-03T07:15:00Z")
         #expect(quarterPast.halfHourBoundaries(calendar: utc) == Array(stride(from: 1, through: 23, by: 2)))
         #expect(onTheHour.halfHourBoundaries(calendar: utc).count == 11)
+    }
+
+    @Test func fiveMinuteIntervalsKeepOneRulePerHalfHour() throws {
+        let utc = calendar(secondsFromGMT: 0)
+        let onTheHour = try chart(endingAt: "2026-12-03T07:00:00Z", count: 72)
+        #expect(onTheHour.halfHourBoundaries(calendar: utc) == Array(stride(from: 6, through: 66, by: 6)))
+        let fivePast = try chart(endingAt: "2026-12-03T07:05:00Z", count: 72)
+        #expect(fivePast.halfHourBoundaries(calendar: utc) == Array(stride(from: 5, through: 71, by: 6)))
     }
 
     @Test func aQuarterHourZoneMovesTheRulesWithItsLabels() throws {
