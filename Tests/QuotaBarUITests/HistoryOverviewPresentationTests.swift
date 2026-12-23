@@ -88,6 +88,25 @@ struct HistoryOverviewPresentationTests {
         #expect(HistoryOverviewPresentation.includingHistoricalSubjects(subjects, readings: recorded) == subjects)
     }
 
+    @Test("beside the OpenCode sign-in, a keyed account is current and a switched-off entry is an earlier connection")
+    func keyedAccountsBesideSignIn() throws {
+        var settings = GoWorkspaceAccountSettings()
+        let connected = settings.connect(
+            .openCode,
+            verification: .workspaces([.init(
+                workspace: .init(id: "org_a", name: "Go Alpha"),
+                usage: .measured([.init(label: "5H", fraction: 0.3, resetsAt: nil, isBlocked: false)]))]),
+            requirements: .init(openCodeCount: 0, openDesignCount: 0, openDesignIDs: []))
+        try #require(connected)
+        let moved = OpenCodeGoWorkspace(id: "moved", name: "Go Alpha")
+
+        let subjects = HistoryOverviewPresentation.subjects(
+            order: [.opencode], hidden: [], workspaces: [moved, beta, off], claudeAccounts: [], goAccounts: settings)
+
+        #expect(subjects.map(\.name) == ["Go Alpha", "Go Alpha · API key", "Go Beta", "Go Off · Earlier connection"])
+        #expect(subjects.map(\.historicalOnly) == [false, false, false, true])
+    }
+
     // MARK: - Cards
 
     @Test("each card is its own longest window, in subject order, with no figure carried over")

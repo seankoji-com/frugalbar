@@ -177,6 +177,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // the fetch path (`resolved()` reads without writing) so a poll never
             // writes preferences or posts the refresh such a write triggers.
             OpenCodeGoWorkspaceStore.persistLegacyIfNeeded()
+            // Before the first poll: entries the Console sign-in replaced must
+            // not come back as rows now that keyed accounts are read beside it.
+            OpenCodeGoWorkspaceStore.retireSuperseded()
         }
 
         let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)

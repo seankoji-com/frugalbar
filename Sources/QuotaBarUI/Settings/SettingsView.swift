@@ -486,6 +486,8 @@ public struct SettingsView: View {
                 }
             }
         case .opencode:
+            OpenCodeGoAccountsSection(store: store, readsCredentials: readsCredentials,
+                                      verify: { await verify(.opencode, key: $0) })
             goAccountSection(.openCode)
         case .muse:
             musePortalSection
@@ -571,7 +573,11 @@ public struct SettingsView: View {
     }
 
     private func goAccountSection(_ service: GoWorkspaceAccount) -> some View {
-        Section("Account") {
+        Section(service == .openCode ? "Console sign-in" : "Account") {
+            if service == .openCode {
+                Text("Reads every workspace on one OpenCode account. It works beside the accounts above.")
+                    .font(.caption)
+            }
             HStack {
                 Button(goAccountSettings.isLinked(service) ? "Manage account" : "Connect account") { goAccount = service }
                 if goAccountSettings.isLinked(service) {
@@ -614,13 +620,20 @@ public struct SettingsView: View {
         disconnectingGoAccounts.insert(service)
         defer { disconnectingGoAccounts.remove(service) }
         var settings = GoWorkspaceAccountSettings.load()
+        // Only the sign-in's own rows. OpenCode accounts with their own key
+        // are not part of it and keep their readings.
+        let signedInRows = Set((settings.workspaces(for: service) + settings.knownWorkspaces(for: service))
+            .map { service.seriesID(for: $0) })
         settings.disconnect(service)
         settings.save()
         goAccountSettings = settings
         goAccountChecks[service] = nil
         let session = GoWorkspaceAccountWebSession.session(for: service)
         session.resetConnection()
-        if settings.usesAccount(service) { await store?.forgetReadings(of: service.vendor) }
+        if settings.usesAccount(service) {
+            if service == .openCode { await store?.forgetReadings(for: signedInRows) }
+            else { await store?.forgetReadings(of: service.vendor) }
+        }
         await session.clearSignIn()
     }
 
@@ -628,6 +641,10 @@ public struct SettingsView: View {
         let services = goAccountRefreshPending
         goAccountRefreshPending.removeAll()
         guard !services.isEmpty else { return }
+        // The first hand-over switches the replaced key entries off. Done here,
+        // not on connect, because it posts a refresh and the sheet's session
+        // cannot be polled while it is open.
+        OpenCodeGoWorkspaceStore.retireSuperseded()
         for service in services { GoWorkspaceAccountWebSession.session(for: service).resetConnection() }
         Task {
             for service in services { await store?.forgetReadings(of: service.vendor) }
@@ -1436,7 +1453,7 @@ public struct SettingsView: View {
 
     /// Runs a blocking Keychain mutation off MainActor so an in-flight startup
     /// SecurityAgent prompt holding the vault lock never freezes Settings.
-    private static func runKeychainOffMainActor<T: Sendable>(
+    static func runKeychainOffMainActor<T: Sendable>(
         _ operation: @escaping @Sendable () throws -> T
     ) async throws -> T {
         try await Task.detached(priority: .userInitiated) {
@@ -1510,7 +1527,7 @@ public struct SettingsView: View {
 
 
     /// Turns an OSStatus into something a user can act on.
-    private static func keychainAdvice(for error: Error) -> String {
+    static func keychainAdvice(for error: Error) -> String {
         guard case let KeychainError.unknown(status) = error else {
             return "Could not save"
         }

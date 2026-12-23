@@ -1,11 +1,12 @@
 import Foundation
 
-/// One named OpenCode Go subscription workspace.
+/// One named OpenCode Go subscription read with its own API key.
 ///
-/// A "workspace" here is a separate OpenCode Go subscription under the same
-/// OpenCode account — `opencode go alpha`, `opencode go beta` — each with its
-/// own API key and its own rolling / weekly / monthly quota. It is not a local
-/// project directory and not a model catalog entry.
+/// Settings calls this an account. OpenCode no longer sells a Go subscription
+/// per workspace, so each one is now a standalone OpenCode account; the type
+/// and its stored form keep the "workspace" name they had when several could
+/// share one account. Each has its own rolling / weekly / monthly quota. It is
+/// not a local project directory and not a model catalog entry.
 ///
 /// `id` is the stable identity. It is generated once when the workspace is
 /// added and is never derived from `name`, so renaming or reordering a
@@ -152,8 +153,8 @@ public enum OpenCodeGoWorkspaceStore {
     /// draw a blank label with nothing on screen explaining it. A blank name
     /// falls back to the one already stored for that workspace id, so an
     /// accidental select-all-delete leaves the workspace named; a non-blank one
-    /// is trimmed. That is the same rule `SettingsView.addWorkspace` applies
-    /// when it refuses to create a workspace from an empty field.
+    /// is trimmed. `OpenCodeGoAccountsSection` likewise refuses to add
+    /// an account from an empty field.
     public static func set(
         _ workspaces: [OpenCodeGoWorkspace],
         in defaults: UserDefaults = CredentialStore.preferences
@@ -208,6 +209,56 @@ public enum OpenCodeGoWorkspaceStore {
         guard stored() == nil else { return false }
         set([legacy])
         return true
+    }
+
+    static let supersededKey = "QuotaBarOpenCodeGoWorkspacesSuperseded"
+
+    /// Switches off, once, every entry the OpenCode Console sign-in replaced.
+    ///
+    /// Keyed accounts are polled beside the sign-in, so an entry saved before
+    /// the sign-in took over would come back as a second row for a workspace
+    /// the sign-in already reads. Each entry keeps its key, name and history,
+    /// and one the user switches on afterwards stays on: the flag makes this a
+    /// single hand-over, not a rule applied on every launch.
+    ///
+    /// Returns whether it switched anything over.
+    @discardableResult
+    public static func retireSuperseded(
+        by settings: GoWorkspaceAccountSettings = .load(),
+        in defaults: UserDefaults = CredentialStore.preferences
+    ) -> Bool {
+        guard settings.usesAccount(.openCode), !defaults.bool(forKey: supersededKey) else { return false }
+        set(resolved(in: defaults).map { workspace in
+            var copy = workspace
+            copy.isEnabled = false
+            return copy
+        }, in: defaults)
+        defaults.set(true, forKey: supersededKey)
+        return true
+    }
+
+    /// Applies one edit to the list as it is stored now, not to a view's copy
+    /// of it, so an edit cannot undo a change made elsewhere in the meantime.
+    public static func update(
+        in defaults: UserDefaults = CredentialStore.preferences,
+        _ edit: (inout [OpenCodeGoWorkspace]) -> Void
+    ) {
+        var workspaces = resolved(in: defaults)
+        edit(&workspaces)
+        set(workspaces, in: defaults)
+    }
+
+    /// The other account already holding `key`, if any. One key under two
+    /// names would draw one subscription as two and count its headroom twice.
+    /// Takes the keys rather than reading them, so it never touches the vault.
+    public static func owner(
+        ofKey key: String,
+        among workspaces: [OpenCodeGoWorkspace],
+        keys: [String: String],
+        excluding id: String? = nil
+    ) -> OpenCodeGoWorkspace? {
+        guard !key.isEmpty else { return nil }
+        return workspaces.first { $0.id != id && keys[$0.credentialLabel] == key }
     }
 
     /// Persists a key for one workspace. The key only ever reaches the
