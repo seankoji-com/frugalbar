@@ -34,9 +34,14 @@ struct UXRenderTests {
             #expect(words.contains { $0.contains(label) })
         }
         try await save(StrataUsageRow(report: report, readFailed: false,
-                                     now: report.generatedAt.addingTimeInterval(2 * 300)).frame(width: 396),
+                                     now: report.generatedAt.addingTimeInterval(2 * 900)).frame(width: 396),
                        name: "strata-older-export", directory: directory, light: true)
         #expect(try renderedText("strata-older-export", directory: directory).contains { $0.contains("Older export") })
+        // This export has no chart, as from an exporter that ran every 15 minutes or less often.
+        try await save(StrataUsageRow(report: report, readFailed: false,
+                                     now: report.generatedAt.addingTimeInterval(2 * 900 - 60)).frame(width: 396),
+                       name: "strata-current-export", directory: directory, light: true)
+        #expect(try !renderedText("strata-current-export", directory: directory).contains { $0.contains("Older export") })
 
         let exportURL = directory.appendingPathComponent("strata-usage-fixture.json")
         try export.write(to: exportURL)
@@ -123,7 +128,7 @@ struct UXRenderTests {
             let input = requests * 2_000
             let output = index == 19 ? 68_000 : requests * 320
             let cached = index == 16 ? "null" : "\(input * (index == 13 ? 84 : 40 + index / 3) / 100)"
-            // Qwen4 takes most traffic; busy periods and one empty-ish quarter push work to DSF.
+            // Qwen4 takes most traffic; busy periods and one empty-ish stretch push work to DSF.
             let local = index == 8 || index == 13 ? requests / 3 : index == 19 ? 0 : requests - requests / 5
             let tokens = input + output
             return """

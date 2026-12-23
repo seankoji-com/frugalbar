@@ -23,8 +23,9 @@ asterisk, and says in its tooltip and spoken label how many intervals were left
 out. A request with a missing or zero input counter, or a missing output
 counter, cannot be given a token figure. A zero output counter counts only when
 the provider usage record also reports zero output and a total equal to the
-input. Otherwise the log cannot tell an empty reply from a lost counter. A shaded
-band marks each interval left out, with a note of how many requests they hold.
+input. Otherwise the log cannot tell an empty reply from a lost counter. On the
+stacked Tokens chart, a shaded band marks each interval left out, with a note of
+how many requests they hold.
 The Requests view always splits, because
 every request counts. An export written before the split carries no figures, so
 the chart draws the plain total, labelled as combined, instead of guessing.
@@ -65,7 +66,7 @@ replace an older schedule. The exporter tries the configured `nas` and
 connection and remote Docker command need to work without prompts.
 
 The card marks an export as `Older export` once it is 10 minutes old, or 30
-minutes for a 15-minute export.
+minutes for a 15-minute export or one without a chart.
 
 The [SQL exporter](../scripts/strata-usage.sql) reads seven days of successful
 spend rows on five LiteLLM routes (`local-flash-next`, `review-flash`,

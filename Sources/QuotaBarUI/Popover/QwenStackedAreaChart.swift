@@ -113,7 +113,8 @@ struct QwenStackedAreaChart: View {
         guard !missing.isEmpty else { return nil }
         let requests = missing.reduce(Decimal.zero) { $0 + Decimal($1.requests) }
         let count = requests == 1 ? "1 request" : "\(requests.formatted()) requests"
-        return "* Incomplete token counts. Shaded intervals omit \(count)."
+        let shaded = missing.count == 1 ? "Shaded interval omits" : "Shaded intervals omit"
+        return "* Incomplete token counts. \(shaded) \(count)."
     }
 
     var body: some View {

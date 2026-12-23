@@ -63,7 +63,7 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
                 if let localTokens {
                     guard let tokens, localTokens >= 0, localTokens <= tokens else { return false }
                     // Tokens can only come from requests, and the exporter only counts a
-                    // request that carried both input and output tokens. So no local requests
+                    // request with input tokens and a known output figure. So no local requests
                     // means no local tokens, any local request means some, no offloaded
                     // requests means every token was local, and any offloaded one means some
                     // were not.

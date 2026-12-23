@@ -204,5 +204,9 @@ struct StrataUsageReportTests {
         #expect(report.outputTokens == 63)
         #expect(decode(rows.replacingOccurrences(of: "null", with: "0")) == nil)
         #expect(decode("")?.requests == nil)
+        // A zero output counter is a reading only beside a known input counter.
+        let silent = #"{"requested":"review-free","servedBy":"strata-review-free","requests":1,"inputTokens":65,"outputTokens":0}"#
+        #expect(decode(silent)?.outputTokens == 0)
+        #expect(decode(silent.replacingOccurrences(of: "65", with: "null")) == nil)
     }
 }

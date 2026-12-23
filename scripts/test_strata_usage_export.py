@@ -122,6 +122,9 @@ class StrataUsageExportTests(unittest.TestCase):
         ))
         # An offload deployment is a reading, not a defect; so is one route with several deployments.
         self.assertTrue(usable(offload))
+        # A zero output counter is a reading only beside a known input counter.
+        self.assertTrue(usable(dict(offload, outputTokens=0)))
+        self.assertFalse(usable(dict(offload, inputTokens=None, outputTokens=0)))
         # A route is identified with its deployment, so only the same pair twice is a duplicate.
         self.assertFalse(usable(review, review))
         self.assertFalse(usable(row("review-flash", ""), review))
