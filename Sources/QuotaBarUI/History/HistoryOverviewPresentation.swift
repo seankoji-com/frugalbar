@@ -99,13 +99,13 @@ public enum HistoryOverviewPresentation {
                 return [Subject(id: vendor.rawValue, vendor: vendor, name: vendor.displayName)]
             }
             let accountSubjects = goAccountSubjects(.openCode, settings: goAccounts)
-            let accountNames = Set(accountSubjects.map(\.name))
+            let accountNames = Set(accountSubjects.map { $0.name.lowercased() })
             let usesSignIn = goAccounts.usesAccount(.openCode)
             return accountSubjects + workspaces.filter { $0.isEnabled || usesSignIn }.map { workspace in
                 // An account with its own key can share a name with a workspace
                 // the sign-in read before it moved out: say which is which.
                 let name = !workspace.isEnabled ? "\(workspace.name) · Earlier connection"
-                    : accountNames.contains(workspace.name) ? "\(workspace.name) · API key" : workspace.name
+                    : accountNames.contains(workspace.name.lowercased()) ?"\(workspace.name) · API key" : workspace.name
                 return Subject(
                     id: workspace.instanceID,
                     vendor: .opencode,

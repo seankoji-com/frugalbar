@@ -719,9 +719,8 @@ public actor QuotaManager {
             let position = allProviders.firstIndex { $0.vendorId == vendor } ?? allProviders.count
             // OpenCode Go accounts with their own key are separate
             // subscriptions the Console sign-in cannot list, so they stay
-            // beside its workspaces. The entries the sign-in did replace were
-            // switched off at the hand-over (`retireSuperseded`), so none of
-            // them is in this list.
+            // beside its workspaces. Entries an earlier version let the sign-in
+            // replace were switched off at launch (`retireSuperseded`).
             allProviders.removeAll { $0.vendorId == vendor && !($0 is OpenCodeGoProvider) }
             allProviders.insert(contentsOf: accounts, at: min(position, allProviders.count))
             let current = Set(allProviders.filter { $0.vendorId == vendor }.map(\.instanceID))

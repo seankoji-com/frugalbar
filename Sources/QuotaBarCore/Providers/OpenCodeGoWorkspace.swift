@@ -215,25 +215,29 @@ public enum OpenCodeGoWorkspaceStore {
 
     /// Switches off, once, every entry the OpenCode Console sign-in replaced.
     ///
-    /// Keyed accounts are polled beside the sign-in, so an entry saved before
-    /// the sign-in took over would come back as a second row for a workspace
-    /// the sign-in already reads. Each entry keeps its key, name and history,
-    /// and one the user switches on afterwards stays on: the flag makes this a
-    /// single hand-over, not a rule applied on every launch.
+    /// Earlier versions stopped reading every keyed entry when the sign-in took
+    /// over, but left them stored as enabled. They are polled beside it now, so
+    /// each would come back as a second row for a workspace the sign-in already
+    /// reads. Each keeps its key, name and history.
     ///
-    /// Returns whether it switched anything over.
+    /// Decided on the first launch only, whatever the answer: an account added
+    /// or switched on after that is the user's own choice, and connecting the
+    /// sign-in later must not stop it.
+    ///
+    /// Returns whether it switched anything off.
     @discardableResult
     public static func retireSuperseded(
         by settings: GoWorkspaceAccountSettings = .load(),
         in defaults: UserDefaults = CredentialStore.preferences
     ) -> Bool {
-        guard settings.usesAccount(.openCode), !defaults.bool(forKey: supersededKey) else { return false }
+        guard !defaults.bool(forKey: supersededKey) else { return false }
+        defer { defaults.set(true, forKey: supersededKey) }
+        guard settings.usesAccount(.openCode) else { return false }
         set(resolved(in: defaults).map { workspace in
             var copy = workspace
             copy.isEnabled = false
             return copy
         }, in: defaults)
-        defaults.set(true, forKey: supersededKey)
         return true
     }
 

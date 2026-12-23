@@ -575,7 +575,7 @@ public struct SettingsView: View {
     private func goAccountSection(_ service: GoWorkspaceAccount) -> some View {
         Section(service == .openCode ? "Console sign-in" : "Account") {
             if service == .openCode {
-                Text("Reads every workspace on one OpenCode account. It works beside the accounts above.")
+                Text("Reads every workspace on one OpenCode account, beside the accounts above. If an account above uses a key from one of those workspaces, turn it off so it is not shown twice.")
                     .font(.caption)
             }
             HStack {
@@ -641,10 +641,6 @@ public struct SettingsView: View {
         let services = goAccountRefreshPending
         goAccountRefreshPending.removeAll()
         guard !services.isEmpty else { return }
-        // The first hand-over switches the replaced key entries off. Done here,
-        // not on connect, because it posts a refresh and the sheet's session
-        // cannot be polled while it is open.
-        OpenCodeGoWorkspaceStore.retireSuperseded()
         for service in services { GoWorkspaceAccountWebSession.session(for: service).resetConnection() }
         Task {
             for service in services { await store?.forgetReadings(of: service.vendor) }

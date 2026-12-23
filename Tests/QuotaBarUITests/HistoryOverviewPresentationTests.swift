@@ -94,7 +94,7 @@ struct HistoryOverviewPresentationTests {
         let connected = settings.connect(
             .openCode,
             verification: .workspaces([.init(
-                workspace: .init(id: "org_a", name: "Go Alpha"),
+                workspace: .init(id: "org_a", name: "go alpha"),
                 usage: .measured([.init(label: "5H", fraction: 0.3, resetsAt: nil, isBlocked: false)]))]),
             requirements: .init(openCodeCount: 0, openDesignCount: 0, openDesignIDs: []))
         try #require(connected)
@@ -103,7 +103,7 @@ struct HistoryOverviewPresentationTests {
         let subjects = HistoryOverviewPresentation.subjects(
             order: [.opencode], hidden: [], workspaces: [moved, beta, off], claudeAccounts: [], goAccounts: settings)
 
-        #expect(subjects.map(\.name) == ["Go Alpha", "Go Alpha · API key", "Go Beta", "Go Off · Earlier connection"])
+        #expect(subjects.map(\.name) == ["go alpha", "Go Alpha · API key", "Go Beta", "Go Off · Earlier connection"])
         #expect(subjects.map(\.historicalOnly) == [false, false, false, true])
     }
 

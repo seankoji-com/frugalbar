@@ -68,15 +68,14 @@ struct OpenCodeGoAccountsTests {
         }
     }
 
-    @Test("without the sign-in nothing is switched off, and a later hand-over still happens")
-    func noSignInLeavesAccountsOn() throws {
+    @Test("connecting the sign-in after the first launch never switches a keyed account off")
+    func laterSignInLeavesAccountsOn() throws {
         let settings = try signedIn()
         try withDefaults { defaults in
             OpenCodeGoWorkspaceStore.set([alpha], in: defaults)
             #expect(!OpenCodeGoWorkspaceStore.retireSuperseded(by: GoWorkspaceAccountSettings(), in: defaults))
+            #expect(!OpenCodeGoWorkspaceStore.retireSuperseded(by: settings, in: defaults))
             #expect(OpenCodeGoWorkspaceStore.all(in: defaults).map(\.isEnabled) == [true])
-            #expect(OpenCodeGoWorkspaceStore.retireSuperseded(by: settings, in: defaults))
-            #expect(OpenCodeGoWorkspaceStore.all(in: defaults).map(\.isEnabled) == [false])
         }
     }
 

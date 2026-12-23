@@ -14,6 +14,9 @@ struct OpenCodeGoAccountsSection: View {
     /// Exercises a key against OpenCode and says what happened.
     let verify: @MainActor (String) async -> String
 
+    /// One width for the controls after a field, so every field ends together.
+    private static let controlsWidth: CGFloat = 112
+
     @State private var accounts = OpenCodeGoWorkspaceStore.resolved()
     /// Whether each account has a saved key, by credential label. Absent when
     /// the vault cannot say, which is not the same as "no key".
@@ -41,6 +44,7 @@ struct OpenCodeGoAccountsSection: View {
                         .textFieldStyle(.roundedBorder)
                     Button("Add account") { Task { await add() } }
                         .disabled(isAdding || newName.trimmed.isEmpty || newKey.trimmed.isEmpty)
+                        .frame(width: Self.controlsWidth, alignment: .trailing)
                 }
                 if let addStatus { caption(addStatus) }
             }
@@ -79,24 +83,27 @@ struct OpenCodeGoAccountsSection: View {
                 .textFieldStyle(.roundedBorder)
                 .accessibilityLabel("Name of \(account.name)")
                 .onSubmit(commitNames)
-                ServiceOrderButtons(
-                    title: account.name, canMoveUp: accounts.first?.id != account.id,
-                    canMoveDown: accounts.last?.id != account.id
-                ) { offset in
-                    OpenCodeGoWorkspaceStore.update {
-                        $0 = OpenCodeGoWorkspaceStore.moved($0, id: account.id, by: offset)
+                HStack(spacing: 8) {
+                    ServiceOrderButtons(
+                        title: account.name, canMoveUp: accounts.first?.id != account.id,
+                        canMoveDown: accounts.last?.id != account.id
+                    ) { offset in
+                        OpenCodeGoWorkspaceStore.update {
+                            $0 = OpenCodeGoWorkspaceStore.moved($0, id: account.id, by: offset)
+                        }
                     }
+                    Button(role: .destructive) { removing = account } label: { Image(systemName: "trash") }
+                        .buttonStyle(.borderless)
+                        .disabled(busy.contains(account.id))
+                        .help("Remove account")
+                        .accessibilityLabel("Remove \(account.name)")
+                    Toggle("Monitor \(account.name)", isOn: Binding(
+                        get: { account.isEnabled }, set: { setEnabled($0, account.id) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
                 }
-                Button(role: .destructive) { removing = account } label: { Image(systemName: "trash") }
-                    .buttonStyle(.borderless)
-                    .disabled(busy.contains(account.id))
-                    .help("Remove account")
-                    .accessibilityLabel("Remove \(account.name)")
-                Toggle("Monitor \(account.name)", isOn: Binding(
-                    get: { account.isEnabled }, set: { setEnabled($0, account.id) }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
+                .frame(width: Self.controlsWidth, alignment: .trailing)
             }
             HStack(spacing: 8) {
                 SecureField("API key for \(account.name)", text: Binding(
@@ -107,6 +114,7 @@ struct OpenCodeGoAccountsSection: View {
                 .textFieldStyle(.roundedBorder)
                 Button("Save key") { Task { await saveKey(for: account) } }
                     .disabled(busy.contains(account.id) || (draftKeys[account.id] ?? "").trimmed.isEmpty)
+                    .frame(width: Self.controlsWidth, alignment: .trailing)
             }
             if account.id == OpenCodeGoWorkspaceStore.legacyID {
                 caption("Also uses this Mac's OpenCode CLI login when CLI discovery is on.")
