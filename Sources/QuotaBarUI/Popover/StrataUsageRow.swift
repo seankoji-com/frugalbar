@@ -61,11 +61,12 @@ struct StrataUsageRow: View {
             }
             let splits = QwenStackedAreaChart.canSplit(chart, metric: metric)
             // The rail fills the column under the logo, so the plot starts under the title.
-            HStack(alignment: .top, spacing: 4) {
+            HStack(alignment: .top, spacing: StrataChartLayout.railGap) {
                 rangeRail(shown: chart.range)
                 Group {
                     if splits {
-                        QwenStackedAreaChart(chart: chart, metric: metric)
+                        QwenStackedAreaChart(chart: chart, metric: metric,
+                                             shareOutdent: StrataChartLayout.railWidth + StrataChartLayout.railGap)
                     } else {
                         StrataUsageChart(chart: chart, metric: metric)
                     }
@@ -135,7 +136,7 @@ struct StrataUsageRow: View {
             }
         }
         .padding(1)
-        .frame(width: 25, height: StrataChartLayout.height)
+        .frame(width: StrataChartLayout.railWidth, height: StrataChartLayout.height)
         .background(Theme.segmentTrack, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Qwen4 usage time range")

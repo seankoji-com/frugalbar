@@ -8,7 +8,7 @@ the chart switches the range:
 | 60m | 2 minutes | each half hour |
 | 6h | 5 minutes | each hour |
 | 24h | 15 minutes | every third hour |
-| 1wk | 1 hour | each midnight |
+| 1wk | 1 hour | each day, at its midnight |
 
 Switch between tokens, requests and cache rate along the top. A dotted line marks
 the peak for the selected metric, and a second, purple one marks Qwen4's own peak

@@ -101,12 +101,11 @@ extension StrataUsageReport.Chart {
         return marks
     }
 
-    /// "11:30pm", "12am", "23:30" where the locale has no am and pm, or "Fri 18".
+    /// "11:30pm", "12am", "23:30" where the locale has no am and pm, or "Fri". Seven days
+    /// never repeat a weekday, so the week needs no dates (owner, 24 Dec 2026).
     private static func markLabel(_ time: Date, range: StrataUsageRange, calendar: Calendar, locale: Locale) -> String {
         let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
-        if range == .week {
-            return "\(time.formatted(style.weekday(.abbreviated))) \(calendar.component(.day, from: time))"
-        }
+        if range == .week { return time.formatted(style.weekday(.abbreviated)) }
         let twelveHour = [.oneToTwelve, .zeroToEleven].contains(locale.hourCycle)
         let onTheHour = calendar.component(.minute, from: time) == 0
         let text = time.formatted(twelveHour && onTheHour ? style.hour() : style.hour().minute())
@@ -134,6 +133,9 @@ enum StrataChartLayout {
     static let plotHeight: CGFloat = 57
     static let axisSpacing: CGFloat = 3
     static let axisHeight: CGFloat = 12
+    /// The range rail left of the plot, and the gap after it.
+    static let railWidth: CGFloat = 25
+    static let railGap: CGFloat = 4
     /// Between the plot and the column beside it, which holds the peak figures.
     static let sideGap: CGFloat = 4
     static let sideWidth: CGFloat = 55

@@ -10,6 +10,8 @@ import QuotaBarCore
 struct QwenStackedAreaChart: View {
     let chart: StrataUsageReport.Chart
     let metric: StrataUsageMetric
+    /// How far left of the plot the share row starts, to run under the range rail.
+    var shareOutdent: CGFloat = 0
     @State private var hoveredBucket: Int?
 
     /// Each side wears its vendor's brand colour: Qwen's purple (#615CED) and DeepSeek's
@@ -128,7 +130,7 @@ struct QwenStackedAreaChart: View {
                     .frame(height: StrataChartLayout.height)
                     StrataPeakLabels(peaks: peakLabels(peak: peak, qwenPeak: qwenPeak, scale: scale))
                 }
-                shareRow
+                shareRow.padding(.leading, -shareOutdent)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(chart.spokenSpan("\(metric.rawValue) served by Qwen4 and offloaded to DSF"))
@@ -151,8 +153,9 @@ struct QwenStackedAreaChart: View {
                                              color: Self.qwenTint, weight: .semibold)]
     }
 
-    /// Each side's share of the whole range. The bar ends where the plot ends, and DSF's
-    /// label starts where the peak figures start, so the row lines up with the chart.
+    /// Each side's share of the whole range. The row spans the card, from the rail's left
+    /// edge (owner, 24 Dec 2026). The bar ends where the plot ends, and DSF's label starts
+    /// where the peak figures start.
     private var shareRow: some View {
         HStack(spacing: StrataChartLayout.sideGap) {
             HStack(spacing: 7) {

@@ -44,7 +44,7 @@ struct StrataTimeMarkTests {
         #expect(try marks(.day, endingAt: end).compactMap(\.label)
                 == ["3am", "6am", "9am", "12pm", "3pm", "6pm", "9pm", "12am"])
         #expect(try marks(.week, endingAt: end).compactMap(\.label)
-                == ["Fri 18", "Sat 19", "Sun 20", "Mon 21", "Tue 22", "Wed 23", "Thu 24"])
+                == ["Fri", "Sat", "Sun", "Mon", "Tue", "Wed", "Thu"])
     }
 
     @Test func theChartsOwnEdgesCarryNoRule() throws {
