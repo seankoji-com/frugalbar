@@ -74,13 +74,14 @@ jobs:
 
       # Newest installed Xcode 16.x (see scripts/select-xcode.sh). Pinned to the
       # 16 line, not "newest", so a new default image can't change the shipped
-      # toolchain unreviewed; the latest-Xcode CI job covers the next one.
+      # toolchain unreviewed.
       - name: Select Xcode 16
         run: scripts/select-xcode.sh 16
 
       # Runs on the unstamped tree: the version stamp below rewrites AppInfo.swift
-      # and the tests assume the development label. Same invocation as CI, so a
-      # dispatch can no longer ship a commit that never passed the suite.
+      # and the tests assume the development label. This is the whole suite, UI
+      # tests included (pull request CI runs only the core tests), so a dispatch
+      # cannot ship a commit that never passed it.
       - name: Run tests
         run: scripts/run-swift-tests.sh
 

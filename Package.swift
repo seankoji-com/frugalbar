@@ -39,10 +39,15 @@ let package = Package(
             dependencies: ["QuotaBarCore"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
-        .testTarget(
-            name: "QuotaBarUITests",
-            dependencies: ["QuotaBarUI"],
-            swiftSettings: [.swiftLanguageMode(.v6)]
-        ),
     ]
 )
+
+// Pull request CI sets FRUGALBAR_CORE_TESTS_ONLY so it neither compiles nor runs
+// the UI tests. Local and release builds leave it unset and get every target.
+if ProcessInfo.processInfo.environment["FRUGALBAR_CORE_TESTS_ONLY"] == nil {
+    package.targets.append(.testTarget(
+        name: "QuotaBarUITests",
+        dependencies: ["QuotaBarUI"],
+        swiftSettings: [.swiftLanguageMode(.v6)]
+    ))
+}

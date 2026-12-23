@@ -46,6 +46,6 @@ scripts/run-swift-tests.sh
 ## Pull Request Guidelines
 
 1. Fork the repository and create a feature branch (`git checkout -b feat/my-feature`).
-2. Ensure all tests pass locally before submitting.
+2. Ensure all tests pass locally before submitting. Pull request CI does not run the UI tests.
 3. Keep commits atomic and descriptive following Conventional Commits (e.g., `feat:`, `fix:`, `docs:`, `test:`).
 4. Open a pull request against the `main` branch.

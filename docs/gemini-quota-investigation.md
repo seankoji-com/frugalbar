@@ -41,14 +41,8 @@ no header-dependent project response is claimed or invented. The quota mutant
 must fail the quota request's explicit header assertion and the snapshot
 assertions, because the fixture omits Gemini with the old quota header.
 Swift execution and assertion-red mutation proof require macOS; local Python
-checks validate only proof bookkeeping. The `verify-gemini-mutations` label opts
-a same-repository PR into proof on opening, reopening and every subsequent push
-(`synchronize`) while that label remains present. Do not remove/reapply it after
-each push. Adding a label alone does not start or cancel CI; to prove an existing
-head immediately, dispatch `quotabar-ci.yml` on its branch with
-`verify_gemini_mutations: true`. Removing the label opts subsequent PR runs out
-of this optional proof. Check the successful proof run's head before using it as
-evidence. The label remains available after this branch is gone.
+checks validate only proof bookkeeping. CI no longer runs this proof; run it by
+hand on a Mac.
 
 This proves the remote request difference, not which credential, API override
 or cached reading the installed Mac build used. The corrected Mac build still
@@ -136,10 +130,9 @@ timeout, with a separate behavioural test for each defect. Only the
 intended Gemini cases run during mutation proof. It records revision, hashes,
 command arguments, working directory, exit status and test logs in
 `coverage/gemini-mutations/`. Compiler errors and empty selections do not count.
-The optional `verify_gemini_mutations` input on `quotabar-ci.yml` runs this proof
-and publishes `gemini-regression-proof`, including a production SwiftUI render
-of the representative weekly-only output. That render is a visual fixture,
-not a live or provider-parsing claim.
+For a SwiftUI render of the representative weekly-only output, set
+`FRUGALBAR_RENDER_DIR` and run `swift test --filter UXRenderTests/renderGemini`.
+That render is a visual fixture, not a live or provider-parsing claim.
 
 ## Request deadlines and cancellation
 

@@ -12,8 +12,11 @@ what has actually gone wrong before.
 swift build -Xswiftc -warnings-as-errors && scripts/run-swift-tests.sh
 ```
 
-CI runs exactly this, then re-runs the tests once more to catch flakes. That
-whole-suite CI re-run includes the deadline suite; do not add a per-suite retry. The
+That runs the whole suite. Pull request CI is narrower: it sets
+`FRUGALBAR_CORE_TESTS_ONLY=1`, which leaves `QuotaBarUITests` out of
+`Package.swift`, builds once, and runs the core tests once with `--skip-build`.
+The UI tests run locally and in the release workflow, so run them yourself for a
+UI change. Do not add a per-suite retry. The
 script is `swift test -c debug --parallel` split in two: the real-clock
 `DeadlineUncancellableTests` suite runs in its own invocation and the rest
 runs in parallel as before. The suite missed its deadline in the full parallel
@@ -588,7 +591,8 @@ view: a tint or hover is `Theme.onSurface.opacity(_)`, and a new colour gets a
 light value as well as a dark one. Contrast figures quoted below are the dark
 values unless they say otherwise. `GlanceAccessibilityInvariantTests` measures
 every token pair under both appearances, so a light value that misses 4.5:1
-(text) or 3:1 (fills, tracks, edges) fails CI. Amber is two tokens in light
+(text) or 3:1 (fills, tracks, edges) fails the UI tests (pull request CI does
+not run them). Amber is two tokens in light
 mode: `Theme.tertiary` (#9c5100) is text and clears 4.5:1 on a hovered row in an
 open group's card; `Theme.cautionFill` (#c86400) is bars and rails, which need
 only 3:1. One amber for both read as brown on a bar. The light track is pale
