@@ -66,8 +66,8 @@ def usable_chart(chart, window_start, window_end):
             if (type(local_tokens) is not int or type(tokens) is not int
                     or not 0 <= local_tokens <= tokens):
                 return False
-            # Tokens come from requests, and only requests that carried both input and
-            # output tokens are counted, so the token split must agree with the request
+            # Tokens come from requests, and only requests with input tokens and a known
+            # output figure are counted, so the token split must agree with the request
             # split in both directions: no local requests <=> no local tokens, and no
             # offloaded requests <=> no offloaded tokens.
             if local is not None and ((local == 0) != (local_tokens == 0)
