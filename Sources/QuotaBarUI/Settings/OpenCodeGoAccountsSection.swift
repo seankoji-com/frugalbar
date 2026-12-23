@@ -171,7 +171,12 @@ struct OpenCodeGoAccountsSection: View {
         OpenCodeGoWorkspaceStore.update { list in
             if let index = list.firstIndex(where: { $0.id == account.id }) { list[index].isEnabled = isEnabled }
         }
-        if !isEnabled { Task { await forget(account) } }
+        guard !isEnabled else { return }
+        Task {
+            // Switched straight back on: its new reading is wanted.
+            let isOn = OpenCodeGoWorkspaceStore.resolved().contains { $0.id == account.id && $0.isEnabled }
+            if !isOn { await forget(account) }
+        }
     }
 
     /// Drops the account's reading, and the result of any poll already running,
@@ -181,12 +186,16 @@ struct OpenCodeGoAccountsSection: View {
     }
 
     /// Saves `key` for `account`, or says why not. The caller holds `isSaving`.
+    ///
+    /// The account's reading is forgotten only once the key is known to be
+    /// wanted, and before the write, so a poll already running with the old key
+    /// cannot record its answer while the new one is being saved.
     private func write(_ key: String, for account: OpenCodeGoWorkspace) async -> String? {
-        // A vault that has not been read looks the same as one with no keys,
-        // and the duplicate check would then pass anything.
-        switch KeychainVault.shared.statusSnapshot().state {
-        case .loaded, .empty: break
-        default: _ = await KeychainVault.shared.unlock()
+        // A vault that has not been read, or has items still to migrate, looks
+        // like one without those keys, and the duplicate check would pass them.
+        let vault = KeychainVault.shared.statusSnapshot()
+        if vault.needsUnlock || (vault.state != .loaded && vault.state != .empty) {
+            _ = await KeychainVault.shared.unlock()
         }
         let list = OpenCodeGoWorkspaceStore.resolved()
         let saved = KeychainVault.shared.cachedSnapshot(namespace: .keys, accounts: list.map(\.credentialLabel))
@@ -194,6 +203,7 @@ struct OpenCodeGoAccountsSection: View {
                                                      excluding: account.id) {
             return "That key is already saved for \(owner.name)."
         }
+        await forget(account)
         do {
             try await SettingsView.runKeychainOffMainActor {
                 try OpenCodeGoWorkspaceStore.setCredential(key, for: account)
@@ -222,14 +232,12 @@ struct OpenCodeGoAccountsSection: View {
     }
 
     /// Saves a key and monitors its account. The old key's reading may belong
-    /// to another subscription. It is forgotten before the write as well as
-    /// after, so a poll already running with the old key cannot record its
-    /// answer while the new key is being saved.
+    /// to another subscription, so it is forgotten after the write as well as
+    /// before it, for a poll that started in between.
     private func saveKey(for account: OpenCodeGoWorkspace) async {
         let key = (draftKeys[account.id] ?? "").trimmed
         guard !isSaving, !key.isEmpty else { return }
         isSaving = true
-        await forget(account)
         let failure = await write(key, for: account)
         if failure == nil {
             draftKeys[account.id] = nil
@@ -239,8 +247,9 @@ struct OpenCodeGoAccountsSection: View {
         isSaving = false
         if let failure {
             status[account.id] = failure
-            // The old key still stands: read it again rather than leave a gap.
-            await store?.load()
+            // The old key still stands. If the Keychain refused the new one,
+            // its reading is already gone: read it again rather than leave a gap.
+            await store?.applyProviderPreferences()
         } else {
             await check(key, for: account.id)
         }
