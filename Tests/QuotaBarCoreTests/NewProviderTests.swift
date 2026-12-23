@@ -1263,7 +1263,7 @@ struct OpenCodeGoProviderTests {
             cachePolicy: CachePolicy(cacheTTL: 0, backgroundRefreshInterval: 120, minPollInterval: 3600),
             providerFactory: { box.accounts.map { OpenCodeGoProvider(workspace: $0) } })
 
-        try await QuotaHTTP.$session.withValue(NewProviderStub.makeSession()) {
+        await QuotaHTTP.$session.withValue(NewProviderStub.makeSession()) {
             let first = await manager.forceRefresh()
             #expect(first[accounts[0].instanceID]?.row2?.primaryFraction == 0.25)
             #expect(first[accounts[1].instanceID]?.row2?.primaryFraction == 0.75)
