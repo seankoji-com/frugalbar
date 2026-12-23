@@ -105,7 +105,7 @@ public enum HistoryOverviewPresentation {
                 // An account with its own key can share a name with a workspace
                 // the sign-in read before it moved out: say which is which.
                 let name = !workspace.isEnabled ? "\(workspace.name) · Earlier connection"
-                    : accountNames.contains(workspace.name.lowercased()) ?"\(workspace.name) · API key" : workspace.name
+                    : accountNames.contains(workspace.name.lowercased()) ? "\(workspace.name) · API key" : workspace.name
                 return Subject(
                     id: workspace.instanceID,
                     vendor: .opencode,
