@@ -47,6 +47,30 @@ struct OpenCodeGoAccountsTests {
         #expect(Set(disconnected.keys) == [alpha.instanceID, beta.instanceID])
     }
 
+    @Test("forgetting the sign-in's rows leaves every keyed account's reading alone")
+    func forgettingSignInKeepsKeyedAccounts() async throws {
+        let settings = try signedIn()
+        let row = GoWorkspaceAccount.openCode.seriesID(for: .init(id: "org_a", name: "Alpha"))
+        #expect(settings.seriesIDs(for: .openCode) == [row])
+        #expect(settings.seriesIDs(for: .openDesign).isEmpty)
+        // A disconnected sign-in still names the rows it used to own.
+        var disconnected = settings
+        disconnected.disconnect(.openCode)
+        #expect(disconnected.seriesIDs(for: .openCode) == [row])
+
+        let source = SignInSource(ids: [row])
+        let account = alpha
+        let manager = QuotaManager(
+            cachePolicy: CachePolicy(cacheTTL: 0, backgroundRefreshInterval: 120, minPollInterval: 0),
+            providerFactory: { [OpenCodeGoProvider(workspace: account)] },
+            goAccountDiscovery: { _, _, _ in await source.providers() })
+        _ = await manager.forceRefresh()
+        #expect(Set(await manager.cachedSnapshots().keys) == [row, alpha.instanceID])
+
+        await manager.forgetReadings(for: settings.seriesIDs(for: .openCode))
+        #expect(Set(await manager.cachedSnapshots().keys) == [alpha.instanceID])
+    }
+
     // MARK: - Hand-over
 
     @Test("entries the sign-in replaced are switched off once, and one switched back on stays on")

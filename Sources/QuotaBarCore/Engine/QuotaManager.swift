@@ -792,6 +792,15 @@ public actor QuotaManager {
             cache[provider.instanceID] = CacheEntry(snapshot: snapshot, fetchedAt: entry.fetchedAt,
                 lastUserFetchAt: entry.lastUserFetchAt, vendorRetryAfter: entry.vendorRetryAfter)
         }
+        // As for a Claude nickname: a renamed account shows its new name at
+        // once, even while the poll floor or an outage keeps its last reading.
+        for case let provider as OpenCodeGoProvider in providers {
+            guard let entry = cache[provider.instanceID] else { continue }
+            var snapshot = entry.snapshot
+            snapshot.displayName = provider.displayName
+            cache[provider.instanceID] = CacheEntry(snapshot: snapshot, fetchedAt: entry.fetchedAt,
+                lastUserFetchAt: entry.lastUserFetchAt, vendorRetryAfter: entry.vendorRetryAfter)
+        }
         let budget = cachePolicy.perProviderTimeout
         let minPollInterval = cachePolicy.minPollInterval
         let startNow = clock()

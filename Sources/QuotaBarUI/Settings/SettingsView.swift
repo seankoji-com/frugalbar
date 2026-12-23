@@ -620,21 +620,25 @@ public struct SettingsView: View {
         disconnectingGoAccounts.insert(service)
         defer { disconnectingGoAccounts.remove(service) }
         var settings = GoWorkspaceAccountSettings.load()
-        // Only the sign-in's own rows. OpenCode accounts with their own key
-        // are not part of it and keep their readings.
-        let signedInRows = Set((settings.workspaces(for: service) + settings.knownWorkspaces(for: service))
-            .map { service.seriesID(for: $0) })
+        let signedInRows = settings.seriesIDs(for: service)
         settings.disconnect(service)
         settings.save()
         goAccountSettings = settings
         goAccountChecks[service] = nil
         let session = GoWorkspaceAccountWebSession.session(for: service)
         session.resetConnection()
-        if settings.usesAccount(service) {
-            if service == .openCode { await store?.forgetReadings(for: signedInRows) }
-            else { await store?.forgetReadings(of: service.vendor) }
-        }
+        if settings.usesAccount(service) { await forgetSignIn(service, rows: signedInRows) }
         await session.clearSignIn()
+    }
+
+    /// OpenCode accounts with their own key are not part of the sign-in and
+    /// keep their readings. OpenDesign has no other source, and its legacy
+    /// rows have no workspace ID to name them by.
+    private func forgetSignIn(_ service: GoWorkspaceAccount, rows: Set<String>) async {
+        switch service {
+        case .openCode: await store?.forgetReadings(for: rows)
+        case .openDesign: await store?.forgetReadings(of: service.vendor)
+        }
     }
 
     private func refreshConnectedGoAccounts() {
@@ -643,7 +647,8 @@ public struct SettingsView: View {
         guard !services.isEmpty else { return }
         for service in services { GoWorkspaceAccountWebSession.session(for: service).resetConnection() }
         Task {
-            for service in services { await store?.forgetReadings(of: service.vendor) }
+            let settings = GoWorkspaceAccountSettings.load()
+            for service in services { await forgetSignIn(service, rows: settings.seriesIDs(for: service)) }
             await store?.applyProviderPreferences()
         }
     }

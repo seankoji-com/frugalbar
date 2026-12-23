@@ -36,6 +36,13 @@ public struct GoWorkspaceAccountSettings: Codable, Equatable, Sendable {
         remembered[service] ?? []
     }
 
+    /// Every row the sign-in owns or has owned, and nothing else. OpenCode
+    /// accounts with their own key share its vendor, so connecting or
+    /// disconnecting the sign-in must name its rows, never clear the vendor.
+    public func seriesIDs(for service: GoWorkspaceAccount) -> Set<String> {
+        Set((workspaces(for: service) + knownWorkspaces(for: service)).map { service.seriesID(for: $0) })
+    }
+
     public func activeHistoryIDs(for service: GoWorkspaceAccount) -> Set<String> {
         Set(workspacesWithPlan(for: service).map { service.seriesID(for: $0) })
     }
