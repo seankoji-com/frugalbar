@@ -25,12 +25,15 @@
 # so with --enable-code-coverage the report is the second (main) invocation's.
 #
 # Usage:
-#   scripts/run-swift-tests.sh [--enable-code-coverage]
+#   scripts/run-swift-tests.sh [--skip-build] [--enable-code-coverage]
 
 set -uo pipefail
 
 isolated='DeadlineUncancellableTests'
 args=(-c debug "$@")
+# Of the caller's flags, `swift test list` takes only --skip-build.
+list_args=(-c debug)
+case " $* " in *" --skip-build "*) list_args+=(--skip-build) ;; esac
 logs=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/swift-tests.XXXXXX")
 trap 'rm -rf -- "$logs"' EXIT
 status=0
@@ -56,7 +59,7 @@ swift test "${args[@]}" --parallel --skip "$isolated" 2>&1 | tee "$logs/parallel
 # Listing builds the test executable when needed. Keep any coverage output out
 # of the checkout, including when this is the first command after a clean build.
 if ! LLVM_PROFILE_FILE="$logs/list-%p.profraw" \
-    swift test list -c debug > "$logs/list.txt" 2> "$logs/list.err"; then
+    swift test list "${list_args[@]}" > "$logs/list.txt" 2> "$logs/list.err"; then
   cat "$logs/list.err" >&2
   fail "swift test list failed"
   exit "$status"

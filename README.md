@@ -217,7 +217,7 @@ swift build -Xswiftc -warnings-as-errors
 scripts/run-swift-tests.sh
 ```
 
-CI runs on GitHub-hosted `macos-15` (Apple Silicon) with Xcode 16.
+Pull request CI builds on GitHub-hosted `macos-15` (Apple Silicon) with Xcode 16 and runs the core tests only. Run the full suite locally for UI changes; the release workflow runs it too.
 
 ---
 

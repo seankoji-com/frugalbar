@@ -23,9 +23,8 @@ minutes, so the Swift job could not stay as it was.
 ## Coverage this removes
 
 Swift sources are no longer scanned by CodeQL, so injection and taint patterns in Swift
-are no longer caught by an automated scanner. `quotabar-ci.yml` still builds, tests and
-lints Swift, and the reusable static-analysis workflow still runs (non-blocking). Neither
-performs Swift data-flow analysis.
+are no longer caught by an automated scanner. `quotabar-ci.yml` still builds Swift with
+warnings as errors and runs the core tests. It performs no Swift data-flow analysis.
 
 Swift changes therefore need human review for injection and taint patterns until a
 blocking Swift scanner replaces the removed job.
