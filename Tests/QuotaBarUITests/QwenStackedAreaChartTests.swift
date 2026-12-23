@@ -43,7 +43,15 @@ struct QwenStackedAreaChartTests {
     @Test func anIntervalWithUncountedTokensDoesNotBlockTheTokenSplit() throws {
         // Unknown tokens have no total to hide, so the other intervals can still split.
         let uncounted = #"{"requests":2,"localRequests":1,"tokens":null,"localTokens":null,"inputTokens":null,"cachedInputTokens":null}"#
-        #expect(QwenStackedAreaChart.canSplit(try chart(split, uncounted), metric: .tokens))
+        let partial = try chart(split, uncounted)
+        #expect(QwenStackedAreaChart.canSplit(partial, metric: .tokens))
+        #expect(QwenStackedAreaChart.coverageNote(partial, metric: .tokens)
+                == "* Incomplete token counts. Shaded interval omits 2 requests.")
+        #expect(QwenStackedAreaChart.coverageNote(try chart(uncounted, uncounted), metric: .tokens)
+                == "* Incomplete token counts. Shaded intervals omit 4 requests.")
+        #expect(QwenStackedAreaChart.coverageNote(partial, metric: .requests) == nil)
+        let complete = try chart(split, split)
+        #expect(QwenStackedAreaChart.coverageNote(complete, metric: .tokens) == nil)
     }
 
     @Test func aFullyCountedChartHasUnmarkedSharesAndNoTooltip() throws {

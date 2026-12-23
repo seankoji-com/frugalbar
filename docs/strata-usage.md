@@ -1,6 +1,6 @@
 # Recorded Strata usage
 
-The popover's Qwen4 card charts six hours of complete 15-minute intervals.
+The popover's Qwen4 card charts six hours of complete 5-minute intervals.
 Switch between tokens, requests and cache rate. The dotted line marks the peak
 for the selected metric. Cache rate is cached input tokens divided by total
 input tokens. An interval with missing token data or no cache-rate denominator
@@ -20,9 +20,13 @@ it was offloaded. An interval whose tokens were not all counted has no token
 split, so it leaves a gap in the chart. On the Tokens view the legend then takes
 each side's share over the intervals that were fully counted, marks it with an
 asterisk, and says in its tooltip and spoken label how many intervals were left
-out. A request whose input or output counter is missing or zero cannot be given
-a token figure, and the log cannot tell an empty reply from a lost counter, so
-the exporter never counts it as zero. The Requests view always splits, because
+out. A request with a missing or zero input counter, or a missing output
+counter, cannot be given a token figure. A zero output counter counts only when
+the provider usage record also reports zero output and a total equal to the
+input. Otherwise the log cannot tell an empty reply from a lost counter. On the
+stacked Tokens chart, a shaded band marks each interval left out, with a note of
+how many requests they hold.
+The Requests view always splits, because
 every request counts. An export written before the split carries no figures, so
 the chart draws the plain total, labelled as combined, instead of guessing.
 An export from before the Strata deployments were counted as Qwen4 still
@@ -33,7 +37,7 @@ Late-arriving spend records can update earlier intervals on the next export.
 Select the Strata heading for the seven-day route breakdown in History → Tokens.
 Both views read `~/Library/Application Support/FrugalBar/strata-usage.json`.
 
-## Enable exports every 15 minutes
+## Enable exports every 5 minutes
 
 Run once on your Mac after installing FrugalBar from the tap.
 
@@ -48,10 +52,12 @@ From a source checkout, the equivalent command is:
 ```
 
 When a release changes the exporter, rerun `frugalbar-strata-usage --install`
-after upgrading. The popover shows the seven-day totals until the first chart
+after upgrading. Upgrade the app first: an app from before 5-minute intervals
+cannot read an export that has them. A newer app still charts the 15-minute
+export until the exporter is reinstalled. The popover shows the seven-day totals until the first chart
 export arrives. The installer copies both files into FrugalBar's Application
 Support directory. The job runs at
-login and at minutes 01, 16, 31 and 46 of each hour. If the Mac sleeps through
+login and at minute 01 of each hour and every 5 minutes after it. If the Mac sleeps through
 one or more runs, launchd starts one export on wake. If neither host supplies
 a usable report, the scheduled job waits a minute and tries once more so the
 network has time to reconnect. Rerun `frugalbar-strata-usage --install` to
@@ -59,7 +65,8 @@ replace an older schedule. The exporter tries the configured `nas` and
 `mint` SSH aliases and uses the report from the PostgreSQL primary. The SSH
 connection and remote Docker command need to work without prompts.
 
-The card marks an export older than 30 minutes as `Older export`.
+The card marks an export as `Older export` once it is 10 minutes old, or 30
+minutes for a 15-minute export or one without a chart.
 
 The [SQL exporter](../scripts/strata-usage.sql) reads seven days of successful
 spend rows on five LiteLLM routes (`local-flash-next`, `review-flash`,
@@ -80,6 +87,6 @@ Reload History to see the result immediately.
 
 The card shows recorded successes. Coverage stays unverified because LiteLLM
 can lose queued spend rows if its database is unavailable during a restart.
-The exporter omits a token total when any counted call in that route has a null
-or nonpositive counter. The card shows that total as unknown. Strata usage does
+The exporter omits a token total when any counted call in that route has a
+counter it cannot use, as described above. The card shows that total as unknown. Strata usage does
 not change the local CLI totals.

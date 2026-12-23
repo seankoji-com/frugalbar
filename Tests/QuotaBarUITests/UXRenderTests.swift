@@ -37,6 +37,11 @@ struct UXRenderTests {
                                      now: report.generatedAt.addingTimeInterval(2 * 900)).frame(width: 396),
                        name: "strata-older-export", directory: directory, light: true)
         #expect(try renderedText("strata-older-export", directory: directory).contains { $0.contains("Older export") })
+        // This export has no chart, as from an exporter that ran every 15 minutes or less often.
+        try await save(StrataUsageRow(report: report, readFailed: false,
+                                     now: report.generatedAt.addingTimeInterval(2 * 900 - 60)).frame(width: 396),
+                       name: "strata-current-export", directory: directory, light: true)
+        #expect(try !renderedText("strata-current-export", directory: directory).contains { $0.contains("Older export") })
 
         let exportURL = directory.appendingPathComponent("strata-usage-fixture.json")
         try export.write(to: exportURL)
@@ -119,11 +124,11 @@ struct UXRenderTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         // Synthetic traffic with separate token and request peaks, plus a cache gap.
         let activity = [3, 5, 2, 7, 9, 4, 5, 11, 24, 18, 6, 4, 12, 42, 27, 15, 8, 5, 21, 33, 18, 11, 17, 25]
-        let buckets = activity.enumerated().map { index, requests in
+        let buckets = activity.flatMap { [$0, $0 + 2, max(1, $0 - 2)] }.enumerated().map { index, requests in
             let input = requests * 2_000
             let output = index == 19 ? 68_000 : requests * 320
-            let cached = index == 16 ? "null" : "\(input * (index == 13 ? 84 : 40 + index) / 100)"
-            // Qwen4 takes most traffic; busy periods and one empty-ish quarter push work to DSF.
+            let cached = index == 16 ? "null" : "\(input * (index == 13 ? 84 : 40 + index / 3) / 100)"
+            // Qwen4 takes most traffic; busy periods and one empty-ish stretch push work to DSF.
             let local = index == 8 || index == 13 ? requests / 3 : index == 19 ? 0 : requests - requests / 5
             let tokens = input + output
             return """
@@ -214,7 +219,7 @@ struct UXRenderTests {
         let mixed = #"{"requests":4,"localRequests":3,"tokens":90000,"localTokens":60000,"inputTokens":70000,"cachedInputTokens":null}"#
         // A sliver of Qwen4-only traffic next to the 130K peak is under a point tall.
         let sliver = #"{"requests":1,"localRequests":1,"tokens":1000,"localTokens":1000,"inputTokens":600,"cachedInputTokens":null}"#
-        let lone = (0..<24).map { $0 == 5 ? onlyDSF : $0 == 12 ? mixed : $0 == 18 ? sliver : gap }.joined(separator: ",")
+        let lone = (0..<72).map { $0 == 5 ? onlyDSF : $0 == 12 ? mixed : $0 == 18 ? sliver : gap }.joined(separator: ",")
         let loneData = Data(String(decoding: data, as: UTF8.self)
             .replacingOccurrences(of: #"(?s)"buckets":\[.*\]\}\}"#, with: #""buckets":[\#(lone)]}}"#,
                                   options: .regularExpression).utf8)
@@ -226,7 +231,7 @@ struct UXRenderTests {
                 .frame(width: 396), name: name, directory: directory, light: light)
             let words = try renderedText(name, directory: directory)
             #expect(words.contains { $0.contains("Peak") })
-            // 21 intervals were not fully counted, yet the counted ones still give a share
+            // 69 intervals were not fully counted, yet the counted ones still give a share
             // (marked, with the reason in the tooltip) rather than a dash on both sides.
             #expect(words.contains { $0.range(of: #"Qwen4\s*\d+%"#, options: .regularExpression) != nil }, "\(words)")
             #expect(words.contains { $0.contains("DSF") }, "\(words)")
@@ -235,7 +240,7 @@ struct UXRenderTests {
         // The marker and the wording are asserted on the legend itself, not on OCR of the image.
         let loneLegend = QwenStackedAreaChart.legend(loneChart, metric: .tokens)
         #expect(loneLegend.qwenShare == "28%*" && loneLegend.offloadShare == "72%*")
-        #expect(loneLegend.help?.hasPrefix("21 intervals") == true)
+        #expect(loneLegend.help?.hasPrefix("69 intervals") == true)
     }
 
     @Test func renderGoogleDeveloperGrant() async throws {

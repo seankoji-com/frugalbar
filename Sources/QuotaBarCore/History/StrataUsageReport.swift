@@ -63,7 +63,7 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
                 if let localTokens {
                     guard let tokens, localTokens >= 0, localTokens <= tokens else { return false }
                     // Tokens can only come from requests, and the exporter only counts a
-                    // request that carried both input and output tokens. So no local requests
+                    // request with input tokens and a known output figure. So no local requests
                     // means no local tokens, any local request means some, no offloaded
                     // requests means every token was local, and any offloaded one means some
                     // were not.
@@ -76,21 +76,23 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
                     return tokens == 0 && inputTokens == nil && cachedInputTokens == nil
                 }
                 guard requests > 0, inputTokens.map({ $0 > 0 }) ?? true else { return false }
-                if let tokens, !(inputTokens.map { tokens > $0 } ?? false) { return false }
+                if let tokens, !(inputTokens.map { tokens >= $0 } ?? false) { return false }
                 return cachedInputTokens.map { cached in
                     inputTokens.map { cached >= 0 && cached <= $0 } ?? false
                 } ?? true
             }
         }
 
-        public static let bucketDuration: TimeInterval = 15 * 60
-        public static let bucketCount = 24
+        /// The time every chart covers, whatever its interval.
+        public static let span: TimeInterval = 6 * 3_600
+        /// 5-minute intervals, and the 15-minute ones an exporter not yet reinstalled writes.
+        static let bucketCounts: Set<Int> = [72, 24]
         public let end: Date
         public let buckets: [Bucket]
 
-        public var start: Date {
-            end.addingTimeInterval(-Self.bucketDuration * Double(Self.bucketCount))
-        }
+        public var bucketDuration: TimeInterval { Self.span / Double(buckets.count) }
+
+        public var start: Date { end.addingTimeInterval(-Self.span) }
 
         /// Local and offloaded request totals across the chart, only when every
         /// interval published its split. One missing interval would understate a
@@ -173,9 +175,11 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
         }
 
         fileprivate func isValid(windowStart: Date, windowEnd: Date) -> Bool {
-            end <= windowEnd && windowEnd.timeIntervalSince(end) < Self.bucketDuration
-                && end.timeIntervalSince1970.truncatingRemainder(dividingBy: Self.bucketDuration) == 0
-                && start >= windowStart && buckets.count == Self.bucketCount && buckets.allSatisfy(\.isValid)
+            // The count comes first: the interval length is derived from it.
+            Self.bucketCounts.contains(buckets.count)
+                && end <= windowEnd && windowEnd.timeIntervalSince(end) < bucketDuration
+                && end.timeIntervalSince1970.truncatingRemainder(dividingBy: bucketDuration) == 0
+                && start >= windowStart && buckets.allSatisfy(\.isValid)
         }
     }
 
@@ -245,7 +249,7 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
                       && !route.servedBy.isEmpty
                       && route.requests > 0
                       && (route.inputTokens.map { $0 > 0 } ?? true)
-                      && (route.outputTokens.map { $0 > 0 } ?? true)
+                      && (route.outputTokens.map { $0 > 0 || ($0 == 0 && route.inputTokens != nil) } ?? true)
               }),
               Set(report.routes.map(\.id)).count == report.routes.count
         else { return nil }

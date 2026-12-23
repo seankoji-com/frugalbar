@@ -47,9 +47,9 @@ def usable_chart(chart, window_start, window_end):
         return True
     end = datetime.strptime(chart["end"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     buckets = chart["buckets"]
-    period = timedelta(minutes=15)
-    if not (timedelta(0) <= window_end - end < period and end.timestamp() % 900 == 0
-            and end - 24 * period >= window_start and isinstance(buckets, list) and len(buckets) == 24):
+    period = timedelta(minutes=5)
+    if not (timedelta(0) <= window_end - end < period and end.timestamp() % 300 == 0
+            and end - 72 * period >= window_start and isinstance(buckets, list) and len(buckets) == 72):
         return False
     for bucket in buckets:
         requests = bucket["requests"]
@@ -66,8 +66,8 @@ def usable_chart(chart, window_start, window_end):
             if (type(local_tokens) is not int or type(tokens) is not int
                     or not 0 <= local_tokens <= tokens):
                 return False
-            # Tokens come from requests, and only requests that carried both input and
-            # output tokens are counted, so the token split must agree with the request
+            # Tokens come from requests, and only requests with input tokens and a known
+            # output figure are counted, so the token split must agree with the request
             # split in both directions: no local requests <=> no local tokens, and no
             # offloaded requests <=> no offloaded tokens.
             if local is not None and ((local == 0) != (local_tokens == 0)
@@ -79,7 +79,7 @@ def usable_chart(chart, window_start, window_end):
             continue
         if not positive_count(requests) or (prompt is not None and not positive_count(prompt)):
             return False
-        if tokens is not None and (not positive_count(tokens) or prompt is None or tokens <= prompt):
+        if tokens is not None and (not positive_count(tokens) or prompt is None or tokens < prompt):
             return False
         if cached is not None and (type(cached) is not int or prompt is None or not 0 <= cached <= prompt):
             return False
@@ -114,6 +114,8 @@ def usable_report(raw, now):
                 return False
             for name in ("inputTokens", "outputTokens"):
                 value = row[name]
+                if name == "outputTokens" and type(value) is int and value == 0 and row["inputTokens"] is not None:
+                    continue
                 if value is not None and not positive_count(value):
                     return False
         return usable_chart(report.get("chart"), start, end)
@@ -218,7 +220,7 @@ def install(home, root, source):
         "ProgramArguments": ["/usr/bin/python3", str(runner), "--scheduled"],
         "RunAtLoad": True,
         # launchd coalesces missed calendar events on wake. Allow a minute for spend logs.
-        "StartCalendarInterval": [{"Minute": minute} for minute in (1, 16, 31, 46)],
+        "StartCalendarInterval": [{"Minute": minute} for minute in range(1, 60, 5)],
         "StandardErrorPath": str(support / "last-errors.log"),
     }
     path = home / "Library" / "LaunchAgents" / f"{LABEL}.plist"
@@ -232,7 +234,7 @@ def install(home, root, source):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--install", action="store_true", help="Install or update the 15-minute LaunchAgent")
+    parser.add_argument("--install", action="store_true", help="Install or update the 5-minute LaunchAgent")
     parser.add_argument("--scheduled", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     home = Path.home()
