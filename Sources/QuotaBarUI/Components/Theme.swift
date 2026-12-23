@@ -54,6 +54,11 @@ public enum Theme {
     public static let surfaceContainerHighest = adaptive(light: 0xe6e6ea, dark: 0x343539)
     public static let surfaceContainerLowest = adaptive(light: 0xf8f8fa, dark: 0x0d0e12)
 
+    /// The track and chosen segment of a small custom segmented control, matched to
+    /// the system one beside it.
+    static let segmentTrack = adaptive(light: 0xe6e6ea, dark: 0x2c2d31)
+    static let segmentSelected = adaptive(light: 0xffffff, dark: 0x5b5c61)
+
     // MARK: - Content colors
     public static let onSurface = adaptive(light: 0x1b1c1f, dark: 0xe3e2e7)
     public static let onSurfaceVariant = adaptive(light: 0x3f4450, dark: 0xc1c6d7)

@@ -45,39 +45,35 @@ struct QwenStackedAreaChartTests {
         let uncounted = #"{"requests":2,"localRequests":1,"tokens":null,"localTokens":null,"inputTokens":null,"cachedInputTokens":null}"#
         let partial = try chart(split, uncounted)
         #expect(QwenStackedAreaChart.canSplit(partial, metric: .tokens))
-        #expect(QwenStackedAreaChart.coverageNote(partial, metric: .tokens)
-                == "* Incomplete token counts. Shaded interval omits 2 requests.")
-        #expect(QwenStackedAreaChart.coverageNote(try chart(uncounted, uncounted), metric: .tokens)
-                == "* Incomplete token counts. Shaded intervals omit 4 requests.")
-        #expect(QwenStackedAreaChart.coverageNote(partial, metric: .requests) == nil)
-        let complete = try chart(split, split)
-        #expect(QwenStackedAreaChart.coverageNote(complete, metric: .tokens) == nil)
     }
 
-    @Test func aFullyCountedChartHasUnmarkedSharesAndNoTooltip() throws {
+    @Test func aFullyCountedChartHasNoTooltip() throws {
         let legend = QwenStackedAreaChart.legend(try chart(split, split), metric: .tokens)
         #expect(legend.qwenShare == "77%" && legend.offloadShare == "23%")  // 200 of 260 tokens
         #expect(legend.help == nil)
-        #expect(legend.spoken == "Over six hours, 260 tokens: Qwen4 77%, DSF 23%. ")
+        #expect(legend.qwenFraction == 200.0 / 260)
+        #expect(legend.spoken == "Over 6 hours, 260 tokens: Qwen4 77%, DSF 23%. ")
     }
 
-    @Test func intervalsWithUncountedTokensAreMarkedAndSaidNotAsASixHourTotal() throws {
+    @Test func intervalsWithUncountedTokensAreSaidNotAsTheRangesTotal() throws {
         let uncounted = #"{"requests":2,"localRequests":1,"tokens":null,"localTokens":null,"inputTokens":null,"cachedInputTokens":null}"#
         let legend = QwenStackedAreaChart.legend(try chart(split, uncounted), metric: .tokens)
-        // Only the counted interval gives a share, and the asterisk says so on both sides.
-        #expect(legend.qwenShare == "77%*" && legend.offloadShare == "23%*")
+        // Only the counted interval gives a share. The tooltip and VoiceOver say so.
+        #expect(legend.qwenShare == "77%" && legend.offloadShare == "23%")
         #expect(legend.help == "1 interval whose tokens were not all counted is left out of these shares.")
-        // The counted sum is not called a six-hour total.
+        // The counted sum is not called the range's total.
         #expect(legend.spoken.hasPrefix("Across the intervals whose tokens were all counted, 130 tokens"))
         #expect(legend.spoken.contains("1 interval whose tokens were not all counted is left out"))
-        #expect(legend.spoken.contains("not six-hour totals"))
-        #expect(!legend.spoken.contains("Over six hours"))
-        // Requests always split, so the same chart's request legend is never marked.
+        #expect(legend.spoken.contains("not totals for all 6 hours"))
+        #expect(!legend.spoken.contains("Over 6 hours"))
+        // Requests always split, so the same chart's request legend leaves nothing out.
         let requests = QwenStackedAreaChart.legend(try chart(split, uncounted), metric: .requests)
         #expect(requests.qwenShare == "67%" && requests.help == nil)
 
         let twice = try chart(uncounted, uncounted)
+        // Nothing counted: a dash and no bar, never a bar that is all one side.
         #expect(QwenStackedAreaChart.legend(twice, metric: .tokens).qwenShare == "—")
+        #expect(QwenStackedAreaChart.legend(twice, metric: .tokens).qwenFraction == nil)
     }
 
     @Test func anExportFromBeforeTheSplitDrawsTheTotalLine() throws {

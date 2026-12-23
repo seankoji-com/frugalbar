@@ -45,10 +45,76 @@ class StrataUsageExportTests(unittest.TestCase):
         self.assertFalse(usable(dict(chart, end="2026-12-02T11:55:00Z")))
         self.assertFalse(usable(dict(chart, buckets=[dict(measured, cachedInputTokens=61)] + [empty] * 71)))
 
-    def test_sql_bins_and_exporter_expect_five_minute_intervals(self):
+    def test_every_range_is_checked_against_its_own_interval_count(self):
+        empty = {"requests": 0, "tokens": 0, "inputTokens": None, "cachedInputTokens": None}
+
+        def chart(count, end=REPORT["windowEnd"]):
+            return {"end": end, "buckets": [empty] * count}
+
+        def usable(charts, **report):
+            raw = json.dumps(dict(REPORT, chart=chart(72), charts=charts, **report)).encode()
+            return exporter.usable_report(raw, NOW)
+
+        good = {"hour": chart(30), "day": chart(96), "week": chart(168)}
+        self.assertTrue(usable(good))
+        self.assertTrue(usable(None))
+        for name in good:
+            self.assertFalse(usable(dict(good, **{name: chart(72)})), name)
+            broken = dict(chart(len(good[name]["buckets"])))
+            broken["buckets"] = [dict(empty, tokens=5)] + broken["buckets"][1:]
+            self.assertFalse(usable(dict(good, **{name: broken})), name)
+        self.assertFalse(usable(dict(good, sixHours=chart(72))))
+        self.assertFalse(usable(dict(good, month=chart(30))))
+        self.assertFalse(usable([chart(30)]))
+        # The window ends a minute past the newest complete interval, so the week's chart
+        # starts before it. A window that starts five minutes later is a real mismatch.
+        late = {name: chart(len(value["buckets"]), "2026-12-02T11:55:00Z") for name, value in good.items()}
+        raw = dict(REPORT, chart=chart(72, "2026-12-02T11:55:00Z"), charts=late,
+                   windowStart="2026-11-25T11:56:00Z", windowEnd="2026-12-02T11:56:00Z")
+        self.assertTrue(exporter.usable_report(json.dumps(raw).encode(), NOW))
+        raw["windowStart"] = "2026-11-25T12:00:00Z"
+        self.assertFalse(exporter.usable_report(json.dumps(raw).encode(), NOW))
+
+    def test_sql_exporter_and_app_agree_on_the_chart_ranges(self):
         sql = SCRIPT.with_name(exporter.SQL_NAME).read_text()
-        intervals = re.findall(r"'(\d+) minutes'", sql)
-        self.assertEqual(intervals, ["5"] * 4)
+        units = {"minutes": 60, "hour": 3600, "hours": 3600, "days": 86400}
+        ranges = {
+            name: (int(span) * units[span_unit], int(step) * units[step_unit])
+            for name, span, span_unit, step, step_unit in re.findall(
+                r"\('(\w+)', INTERVAL '(\d+) (\w+)', INTERVAL '(\d+) (\w+)'\)", sql)
+        }
+        self.assertEqual(ranges, {
+            name: (count * step.total_seconds(), step.total_seconds())
+            for name, (count, step) in exporter.CHARTS.items()
+        })
+        swift = (SCRIPT.parent.parent / "Sources/QuotaBarCore/History/StrataUsageReport.swift").read_text()
+        table = re.search(r"static let ranges: \[Int: StrataUsageRange\] = \[([^\]]*)\]", swift)
+        self.assertIsNotNone(table)
+        counts = {(name, int(count)) for count, name in re.findall(r"(\d+): \.(\w+)", table.group(1))}
+        # 24 is the six hours an exporter not yet reinstalled writes.
+        self.assertEqual(counts, {(name, count) for name, (count, _) in exporter.CHARTS.items()}
+                         | {("sixHours", 24)})
+
+    def test_cached_tokens_are_read_for_one_day_and_left_out_of_the_week(self):
+        sql = SCRIPT.with_name(exporter.SQL_NAME).read_text()
+        limit = re.search(r"INTERVAL '(\d+) hours'\) AT TIME ZONE 'UTC'\s+"
+                          r"THEN metadata::jsonb #> '\{usage_object,prompt_tokens_details,cached_tokens\}'", sql)
+        self.assertIsNotNone(limit)
+        count, step = exporter.CHARTS["day"]
+        self.assertEqual(int(limit.group(1)) * 3600, count * step.total_seconds())
+        self.assertIn("name <> 'week' AND jsonb_typeof(cached)", sql)
+
+    def test_a_full_report_stays_well_inside_the_byte_cap(self):
+        big = 10**12
+        bucket = {"requests": 10**6, "localRequests": 10**5, "tokens": 2 * big, "localTokens": big,
+                  "inputTokens": big, "cachedInputTokens": big}
+        charts = {name: {"end": REPORT["windowEnd"], "buckets": [bucket] * count}
+                  for name, (count, _) in exporter.CHARTS.items()}
+        report = dict(REPORT, chart=charts.pop("sixHours"), charts=charts)
+        # PostgreSQL puts a space either side of each colon.
+        raw = json.dumps(report, separators=(", ", " : ")).encode()
+        self.assertLess(len(raw), exporter.MAX_REPORT_BYTES * 2 // 3)
+        self.assertTrue(exporter.usable_report(raw, NOW))
 
     def test_chart_routing_split_must_fit_inside_the_interval_total(self):
         empty = {"requests": 0, "localRequests": 0, "tokens": 0, "inputTokens": None, "cachedInputTokens": None}
@@ -135,7 +201,7 @@ class StrataUsageExportTests(unittest.TestCase):
         many = [row("review-flash", f"offload-deployment-{n:03}-review-flash") for n in range(120)]
         self.assertTrue(usable(*many))
         self.assertFalse(usable(*many, *[row("review-free", f"offload-deployment-{n:04}-" + "y" * 200)
-                                         for n in range(300)]))
+                                         for n in range(500)]))
         self.assertFalse(usable(row("another-route", "strata-another-route")))
         self.assertTrue(exporter.usable_report(RAW.replace(b"null", b"0"), NOW))
         for invalid in (b"-1", b"false", b"0.0"):

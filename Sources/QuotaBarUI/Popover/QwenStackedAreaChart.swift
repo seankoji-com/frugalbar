@@ -3,8 +3,10 @@ import QuotaBarCore
 
 /// Total tokens or requests per interval, as a stacked area: Qwen4 below,
 /// what was offloaded to DSF (a context too large for Qwen4, or Qwen4 busy) above.
-/// The top edge is the total, so the height reads against the peak line. An interval
-/// whose figures are unknown leaves a gap rather than a zero.
+/// The top edge is the total. Two dotted lines mark the total's peak and Qwen4's own, each
+/// with its figure level beside it. The shares are a bar underneath, so a peak and a share
+/// never sit in one list. An interval whose figures are unknown leaves a gap rather than
+/// a zero.
 struct QwenStackedAreaChart: View {
     let chart: StrataUsageReport.Chart
     let metric: StrataUsageMetric
@@ -13,16 +15,12 @@ struct QwenStackedAreaChart: View {
     /// Each side wears its vendor's brand colour: Qwen's purple (#615CED) and DeepSeek's
     /// blue (#4D6BFE, the same as its badge). Dark mode gets a lighter step of each hue so
     /// the lines keep 3:1 on the dark card. The two hues are close, so the colour is not
-    /// what tells them apart: the vertical order, the logos in the legend, and the
+    /// what tells them apart: the vertical order, the logos beside the share bar, and the
     /// hover caption all do too.
     static let qwenTint = Theme.adaptive(light: 0x615ced, dark: 0x9692ff)
     static let offloadTint = Theme.adaptive(light: 0x4d6bfe, dark: 0x8aa0ff)
 
-    private let plotHeight: CGFloat = 57
-    private let axisHeight: CGFloat = 12
-    private let axisSpacing: CGFloat = 3
-    private let sideWidth: CGFloat = 66
-    private let timeStyle = Date.FormatStyle(date: .omitted, time: .shortened)
+    private let plotHeight = StrataChartLayout.plotHeight
 
     /// Whether this export can draw the split for the metric. Without it the
     /// caller draws the plain total. Every interval that measured a total must also
@@ -59,13 +57,14 @@ struct QwenStackedAreaChart: View {
         }
     }
 
-    /// What the legend, its tooltip and the spoken summary say about the six hours.
-    /// Pure, so the marker and the wording are asserted rather than only drawn.
+    /// What the share bar, its tooltip and the spoken summary say about the range.
+    /// Pure, so the wording is asserted rather than only drawn.
     struct Legend: Equatable {
-        /// "28%*" (an asterisk when intervals were left out), or "—" when nothing
-        /// could be split.
+        /// "28%", or "—" when nothing could be split.
         let qwenShare: String
         let offloadShare: String
+        /// Qwen4's part of the bar. Nil when nothing could be split: no bar is drawn.
+        let qwenFraction: Double?
         /// The tooltip: why the shares leave intervals out. Nil when none were.
         let help: String?
         /// The sentence that opens the spoken summary.
@@ -83,98 +82,107 @@ struct QwenStackedAreaChart: View {
             totals = chart.routingTotals.map { ($0.local, $0.offloaded, 0) }
         }
         guard let totals, totals.local + totals.offloaded > 0 else {
-            return Legend(qwenShare: "—", offloadShare: "—", help: nil, spoken: "Six-hour split unavailable. ")
+            return Legend(qwenShare: "—", offloadShare: "—", qwenFraction: nil, help: nil,
+                          spoken: "Split unavailable for these \(chart.range.spoken). ")
         }
         let all = totals.local + totals.offloaded
         func percent(_ side: Int64) -> String {
             (Double(side) / Double(all)).formatted(.percent.precision(.fractionLength(0)))
         }
-        let mark = totals.skipped > 0 ? "*" : ""
+        let fraction = Double(totals.local) / Double(all)
         let unit = metric == .tokens ? "tokens" : "requests"
         let shares = "\(all.formatted()) \(unit): Qwen4 \(percent(totals.local)), DSF \(percent(totals.offloaded))."
         guard totals.skipped > 0 else {
             return Legend(qwenShare: percent(totals.local), offloadShare: percent(totals.offloaded),
-                          help: nil, spoken: "Over six hours, \(shares) ")
+                          qwenFraction: fraction, help: nil, spoken: "Over \(chart.range.spoken), \(shares) ")
         }
         let left = totals.skipped == 1
             ? "1 interval whose tokens were not all counted is left out"
             : "\(totals.skipped) intervals whose tokens were not all counted are left out"
-        return Legend(qwenShare: percent(totals.local) + mark, offloadShare: percent(totals.offloaded) + mark,
-                      help: "\(left) of these shares.",
-                      // The counted sum is not a six-hour total, so it is not called one.
-                      spoken: "Across the intervals whose tokens were all counted, \(shares) \(left), so these are not six-hour totals. ")
+        // The gap is shaded on the chart and said here. It earns no footnote of its own
+        // (owner, 24 Dec 2026).
+        return Legend(qwenShare: percent(totals.local), offloadShare: percent(totals.offloaded),
+                      qwenFraction: fraction, help: "\(left) of these shares.",
+                      // The counted sum is not the range's total, so it is not called one.
+                      spoken: "Across the intervals whose tokens were all counted, \(shares) \(left), so these are not totals for all \(chart.range.spoken). ")
     }
 
     private var legend: Legend { Self.legend(chart, metric: metric) }
 
-    static func coverageNote(_ chart: StrataUsageReport.Chart, metric: StrataUsageMetric) -> String? {
-        guard metric == .tokens else { return nil }
-        let missing = chart.buckets.filter { $0.tokens == nil }
-        guard !missing.isEmpty else { return nil }
-        let requests = missing.reduce(Decimal.zero) { $0 + Decimal($1.requests) }
-        let count = requests == 1 ? "1 request" : "\(requests.formatted()) requests"
-        let shaded = missing.count == 1 ? "Shaded interval omits" : "Shaded intervals omit"
-        return "* Incomplete token counts. \(shaded) \(count)."
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            graph
-            if let note = Self.coverageNote(chart, metric: metric),
-               chart.buckets.contains(where: { ($0.tokens ?? 0) > 0 }) {
-                Text(note)
-                    .font(.system(size: 9))
-                    .foregroundStyle(Theme.onSurfaceVariant)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    @ViewBuilder private var graph: some View {
+    @ViewBuilder var body: some View {
         let points = points
         if let peak = points.compactMap({ $0?.total }).max(), peak > 0 {
+            let qwenPeak = points.compactMap { $0?.local }.max() ?? 0
             let scale = max(1, peak * 1.14)
-            HStack(alignment: .top, spacing: 4) {
-                GeometryReader { geometry in
-                    let width = geometry.size.width
-                    VStack(spacing: axisSpacing) {
-                        plot(points: points, peak: peak, scale: scale, width: width)
-                            .frame(width: width, height: plotHeight)
-                        timeAxis(width: width)
+            let marks = chart.timeMarks()
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top, spacing: StrataChartLayout.sideGap) {
+                    GeometryReader { geometry in
+                        let width = geometry.size.width
+                        VStack(spacing: StrataChartLayout.axisSpacing) {
+                            plot(points: points, peak: peak, qwenPeak: qwenPeak, scale: scale, width: width, marks: marks)
+                                .frame(width: width, height: plotHeight)
+                            StrataTimeAxis(marks: marks, width: width)
+                        }
                     }
+                    .frame(height: StrataChartLayout.height)
+                    StrataPeakLabels(peaks: peakLabels(peak: peak, qwenPeak: qwenPeak, scale: scale))
                 }
-                .frame(height: plotHeight + axisSpacing + axisHeight)
-                side(peak: peak)
-                    .frame(width: sideWidth, height: plotHeight, alignment: .topLeading)
+                shareRow
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(metric.rawValue) served by Qwen4 and offloaded to DSF, \(Int(chart.bucketDuration / 60))-minute intervals from \(chart.start.formatted(timeStyle)) to \(chart.end.formatted(timeStyle))")
-            .accessibilityValue(spokenSummary(peak: peak, latest: caption(points.count - 1, points: points)))
+            .accessibilityLabel(chart.spokenSpan("\(metric.rawValue) served by Qwen4 and offloaded to DSF"))
+            .accessibilityValue(spokenSummary(peak: peak, qwenPeak: qwenPeak,
+                                              latest: caption(points.count - 1, points: points)))
         } else {
             Text(chart.buckets.allSatisfy { $0.requests == 0 }
                  ? "No requests in these intervals"
                  : "\(metric.rawValue) unavailable for these intervals")
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.onSurfaceVariant)
-                .frame(height: plotHeight + 14, alignment: .center)
+                .frame(height: StrataChartLayout.height, alignment: .center)
         }
     }
 
-    private func side(peak: Double) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Peak \(metric.format(peak, compact: true))")
-            VStack(alignment: .leading, spacing: 2) {
+    private func peakLabels(peak: Double, qwenPeak: Double, scale: Double) -> [StrataPeakLabels.Peak] {
+        let total = StrataPeakLabels.Peak(text: metric.peakLabel(peak), y: ordinate(peak, scale: scale, height: plotHeight))
+        guard qwenPeak > 0 else { return [total] }
+        return [total, StrataPeakLabels.Peak(text: metric.peakLabel(qwenPeak), y: ordinate(qwenPeak, scale: scale, height: plotHeight),
+                                             color: Self.qwenTint, weight: .semibold)]
+    }
+
+    /// Each side's share of the whole range. The bar ends where the plot ends, and DSF's
+    /// label starts where the peak figures start, so the row lines up with the chart.
+    private var shareRow: some View {
+        HStack(spacing: StrataChartLayout.sideGap) {
+            HStack(spacing: 7) {
                 legendRow(name: "Qwen4", share: legend.qwenShare) {
                     QwenLogo().foregroundStyle(Self.qwenTint)
                 }
-                legendRow(name: "DSF", share: legend.offloadShare) {
-                    DeepSeekLogo()
+                if let fraction = legend.qwenFraction {
+                    GeometryReader { geometry in
+                        // A hairline of card between the sides, and only where both have a share.
+                        let gap: CGFloat = fraction > 0 && fraction < 1 ? 1.5 : 0
+                        let width = max(0, geometry.size.width - gap)
+                        HStack(spacing: gap) {
+                            if fraction > 0 { Rectangle().fill(Self.qwenTint).frame(width: width * fraction) }
+                            if fraction < 1 { Rectangle().fill(Self.offloadTint) }
+                        }
+                    }
+                    .frame(height: 5)
+                    .clipShape(Capsule())
+                } else {
+                    Spacer(minLength: 0)
                 }
             }
+            legendRow(name: "DSF", share: legend.offloadShare) {
+                DeepSeekLogo()
+            }
+            .frame(width: StrataChartLayout.sideWidth, alignment: .leading)
         }
         .font(.system(size: 9).monospacedDigit())
         .foregroundStyle(Theme.onSurfaceVariant)
-        .fixedSize()
+        .frame(height: 12)
         .help(legend.help ?? "")
     }
 
@@ -183,9 +191,11 @@ struct QwenStackedAreaChart: View {
             logo().frame(width: 10, height: 10).accessibilityHidden(true)
             Text("\(name) \(share)")
         }
+        .fixedSize()
     }
 
-    private func plot(points: [Point?], peak: Double, scale: Double, width: CGFloat) -> some View {
+    private func plot(points: [Point?], peak: Double, qwenPeak: Double, scale: Double, width: CGFloat,
+                      marks: [StrataUsageReport.Chart.TimeMark]) -> some View {
         Canvas { context, size in
             let base = size.height - 2
             let slot = size.width / Double(points.count)
@@ -195,7 +205,7 @@ struct QwenStackedAreaChart: View {
                     context.fill(Path(rect), with: .color(Theme.outline.opacity(0.15)))
                 }
             }
-            drawHalfHourMarkers(in: context, chart: chart, size: size, base: base)
+            StrataChartLayout.strokeRules(marks, in: context, width: size.width, base: base)
             var runs: [[(x: CGFloat, local: CGFloat, total: CGFloat)]] = []
             for (index, point) in points.enumerated() {
                 guard let point else { continue }
@@ -259,11 +269,15 @@ struct QwenStackedAreaChart: View {
                 var localLine = Path()
                 localLine.addLines(run.map { CGPoint(x: $0.x, y: $0.local) })
                 context.stroke(localLine, with: .color(Self.qwenTint),
-                               style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                               style: StrokeStyle(lineWidth: slot < 2 ? 1.4 : 2, lineCap: .round, lineJoin: .round))
             }
             context.stroke(horizontal(at: base, width: size.width), with: .color(Theme.outlineVariant), lineWidth: 0.6)
-            context.stroke(horizontal(at: ordinate(peak, scale: scale, height: size.height), width: size.width),
-                           with: .color(Theme.outline), style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [1, 4]))
+            StrataChartLayout.strokePeak(at: ordinate(peak, scale: scale, height: size.height), width: size.width,
+                                         color: Theme.outline, in: context)
+            if qwenPeak > 0 {
+                StrataChartLayout.strokePeak(at: ordinate(qwenPeak, scale: scale, height: size.height), width: size.width,
+                                             color: Self.qwenTint, phase: 2.5, in: context)
+            }
 
             if let index = hoveredBucket {
                 let x = (Double(index) + 0.5) * slot
@@ -283,7 +297,7 @@ struct QwenStackedAreaChart: View {
             }
         }
         .overlay(alignment: .topLeading) {
-            if let index = hoveredBucket {
+            if let index = hoveredBucket, points.indices.contains(index) {
                 Text(caption(index, points: points))
                     .font(.system(size: 9).monospacedDigit())
                     .foregroundStyle(Theme.onSurface)
@@ -297,28 +311,8 @@ struct QwenStackedAreaChart: View {
         .onChange(of: metric) { hoveredBucket = nil }
     }
 
-    private func timeAxis(width: CGFloat) -> some View {
-        ZStack {
-            let count = chart.buckets.count
-            // Two 9pt time labels need about 67pt between thirds: a narrower plot keeps
-            // the first and last, and drops the two between them.
-            ForEach(width >= 200 ? [0, 1, 2, 3] : [0, 3], id: \.self) { index in
-                let boundary = index * count / 3
-                let label = Text(boundaryTime(boundary).formatted(timeStyle)).fixedSize()
-                if boundary == 0 || boundary == count {
-                    label.frame(width: width, alignment: boundary == 0 ? .leading : .trailing)
-                } else {
-                    label.position(x: Double(boundary) / Double(count) * width, y: axisHeight / 2)
-                }
-            }
-        }
-        .frame(width: width, height: axisHeight)
-        .font(.system(size: 9).monospacedDigit())
-        .foregroundStyle(Theme.outline)
-    }
-
     private func ordinate(_ value: Double, scale: Double, height: CGFloat) -> CGFloat {
-        height - 2 - (height - 5) * value / scale
+        StrataChartLayout.ordinate(value, scale: scale, height: height)
     }
 
     private func horizontal(at y: CGFloat, width: CGFloat) -> Path {
@@ -328,12 +322,8 @@ struct QwenStackedAreaChart: View {
         }
     }
 
-    private func boundaryTime(_ index: Int) -> Date {
-        chart.start.addingTimeInterval(Double(index) * chart.bucketDuration)
-    }
-
     private func caption(_ index: Int, points: [Point?]) -> String {
-        let span = "\(boundaryTime(index).formatted(timeStyle))–\(boundaryTime(index + 1).formatted(timeStyle))"
+        let span = chart.intervalText(index)
         guard let point = points[index] else {
             return "\(span) · \(chart.buckets[index].requests == 0 ? "No requests" : "Unavailable")"
         }
@@ -342,7 +332,7 @@ struct QwenStackedAreaChart: View {
         return "\(span) · \(number(point.total)) \(unit) · Qwen4 \(number(point.local)) · DSF \(number(point.total - point.local))"
     }
 
-    private func spokenSummary(peak: Double, latest: String) -> String {
-        "\(legend.spoken)Peak \(metric.format(peak)). Latest interval \(latest)"
+    private func spokenSummary(peak: Double, qwenPeak: Double, latest: String) -> String {
+        "\(legend.spoken)Peak \(metric.format(peak)). Qwen4 peak \(metric.format(qwenPeak)). Latest interval \(latest)"
     }
 }

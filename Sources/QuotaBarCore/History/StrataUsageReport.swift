@@ -1,5 +1,21 @@
 import Foundation
 
+/// The spans the Qwen4 card can chart.
+public enum StrataUsageRange: String, CaseIterable, Identifiable, Sendable {
+    case hour, sixHours, day, week
+
+    public var id: String { rawValue }
+
+    public var span: TimeInterval {
+        switch self {
+        case .hour: 3_600
+        case .sixHours: 6 * 3_600
+        case .day: 24 * 3_600
+        case .week: 7 * 24 * 3_600
+        }
+    }
+}
+
 /// A bounded report produced from successful LiteLLM spend rows. It cannot
 /// establish the coverage of the gateway's logging during the report window.
 public struct StrataUsageReport: Decodable, Equatable, Sendable {
@@ -83,16 +99,20 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
             }
         }
 
-        /// The time every chart covers, whatever its interval.
-        public static let span: TimeInterval = 6 * 3_600
-        /// 5-minute intervals, and the 15-minute ones an exporter not yet reinstalled writes.
-        static let bucketCounts: Set<Int> = [72, 24]
+        /// The range each interval count covers: 2-minute, 5-minute, 15-minute and hourly
+        /// intervals. Six hours also reads the 24 that an exporter not yet reinstalled writes.
+        /// Keep in step with `CHARTS` in `scripts/strata-usage-export.py` and `ranges` in
+        /// `scripts/strata-usage.sql`; tests compare all three.
+        static let ranges: [Int: StrataUsageRange] = [30: .hour, 72: .sixHours, 24: .sixHours, 96: .day, 168: .week]
         public let end: Date
         public let buckets: [Bucket]
 
-        public var bucketDuration: TimeInterval { Self.span / Double(buckets.count) }
+        /// A decoded chart always has one of the counts above: `isValid` refuses any other.
+        public var range: StrataUsageRange { Self.ranges[buckets.count] ?? .sixHours }
 
-        public var start: Date { end.addingTimeInterval(-Self.span) }
+        public var bucketDuration: TimeInterval { range.span / Double(buckets.count) }
+
+        public var start: Date { end.addingTimeInterval(-range.span) }
 
         /// Local and offloaded request totals across the chart, only when every
         /// interval published its split. One missing interval would understate a
@@ -151,7 +171,7 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
         /// split, and how many intervals with requests were left out because they were
         /// not. A request without both counters cannot be given a token figure, and the
         /// interval's total is unknown, so it adds to neither side; the caller says so
-        /// rather than drawing the sum as the whole six hours. Nil when no interval
+        /// rather than drawing the sum as the whole range. Nil when no interval
         /// published a split (an export from before the split), because then there is
         /// nothing to count, and on overflow.
         public var countedTokenTotals: (local: Int64, offloaded: Int64, skippedIntervals: Int)? {
@@ -174,13 +194,23 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
             return (local, offloaded, skipped)
         }
 
-        fileprivate func isValid(windowStart: Date, windowEnd: Date) -> Bool {
-            // The count comes first: the interval length is derived from it.
-            Self.bucketCounts.contains(buckets.count)
-                && end <= windowEnd && windowEnd.timeIntervalSince(end) < bucketDuration
-                && end.timeIntervalSince1970.truncatingRemainder(dividingBy: bucketDuration) == 0
-                && start >= windowStart && buckets.allSatisfy(\.isValid)
+        fileprivate func isValid(for expected: StrataUsageRange, windowStart: Date, windowEnd: Date) -> Bool {
+            // Every chart ends at the newest complete five minutes, whatever its own interval.
+            // The week's therefore starts up to five minutes before the window's seven days.
+            let step: TimeInterval = buckets.count == 24 ? 900 : 300
+            // The count comes first: the range and the interval length are derived from it.
+            return Self.ranges[buckets.count] == expected
+                && end <= windowEnd && windowEnd.timeIntervalSince(end) < step
+                && end.timeIntervalSince1970.truncatingRemainder(dividingBy: step) == 0
+                && start.addingTimeInterval(step) > windowStart && buckets.allSatisfy(\.isValid)
         }
+    }
+
+    /// The ranges beside six hours. Absent in exports from before they were added.
+    public struct Charts: Decodable, Equatable, Sendable {
+        public let hour: Chart?
+        public let day: Chart?
+        public let week: Chart?
     }
 
     public let version: Int
@@ -188,7 +218,19 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
     public let windowStart: Date
     public let windowEnd: Date
     public let routes: [Route]
+    /// Six hours.
     public let chart: Chart?
+    public let charts: Charts?
+
+    /// Nil when the export does not carry the range, which is not an empty range.
+    public func chart(for range: StrataUsageRange) -> Chart? {
+        switch range {
+        case .hour: charts?.hour
+        case .sixHours: chart
+        case .day: charts?.day
+        case .week: charts?.week
+        }
+    }
 
     public enum Read: Equatable, Sendable {
         case missing
@@ -213,9 +255,10 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
     }
 
     /// A route now lists every deployment that served it, so the report grows with the
-    /// gateway's fallback chain. The live export was about 7 KB with 24 rows. Keep in
-    /// step with `MAX_REPORT_BYTES` in `scripts/strata-usage-export.py`.
-    static let maximumBytes = 65_536
+    /// gateway's fallback chain. The live export was about 7 KB with 24 rows, and the four
+    /// charts add about 55 KB. Keep in step with `MAX_REPORT_BYTES` in
+    /// `scripts/strata-usage-export.py`.
+    static let maximumBytes = 131_072
 
     public var requests: Int64? { total(routes.map { $0.requests }) }
     public var inputTokens: Int64? { total(routes.map(\.inputTokens)) }
@@ -243,7 +286,10 @@ public struct StrataUsageReport: Decodable, Equatable, Sendable {
               report.windowStart < report.windowEnd,
               report.windowEnd <= report.generatedAt,
               report.generatedAt <= now,
-              report.chart?.isValid(windowStart: report.windowStart, windowEnd: report.windowEnd) ?? true,
+              StrataUsageRange.allCases.allSatisfy({ range in
+                  report.chart(for: range)?
+                      .isValid(for: range, windowStart: report.windowStart, windowEnd: report.windowEnd) ?? true
+              }),
               report.routes.allSatisfy({ route in
                   knownRoutes.contains(route.requested)
                       && !route.servedBy.isEmpty

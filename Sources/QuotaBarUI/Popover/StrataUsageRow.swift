@@ -7,25 +7,34 @@ struct StrataUsageRow: View {
     let now: Date
     var openHistory: () -> Void = { HistoryWindow.show(tab: .tokens) }
     @State private var metric: StrataUsageMetric
+    /// Opens on the last hour (owner, 24 Dec 2026).
+    @State private var range: StrataUsageRange
 
     init(report: StrataUsageReport?, readFailed: Bool, now: Date,
          openHistory: @escaping () -> Void = { HistoryWindow.show(tab: .tokens) },
-         initialMetric: StrataUsageMetric = .tokens) {
+         initialMetric: StrataUsageMetric = .tokens, initialRange: StrataUsageRange = .hour) {
         self.report = report
         self.readFailed = readFailed
         self.now = now
         self.openHistory = openHistory
         _metric = State(initialValue: initialMetric)
+        _range = State(initialValue: initialRange)
     }
 
     var body: some View {
         GlanceCard {
-            if let chart = report?.chart {
+            if let chart = Self.chart(in: report, for: range) {
                 chartCard(chart)
             } else {
                 legacyRow
             }
         }
+    }
+
+    /// The chosen range, or six hours from an exporter that does not write the others yet.
+    /// The rail marks the range that is drawn, so the fallback never passes for the choice.
+    static func chart(in report: StrataUsageReport?, for range: StrataUsageRange) -> StrataUsageReport.Chart? {
+        report?.chart(for: range) ?? report?.chart
     }
 
     private func chartCard(_ chart: StrataUsageReport.Chart) -> some View {
@@ -51,14 +60,20 @@ struct StrataUsageRow: View {
                     .padding(.leading, 29)
             }
             let splits = QwenStackedAreaChart.canSplit(chart, metric: metric)
-            Group {
-                if splits {
-                    QwenStackedAreaChart(chart: chart, metric: metric)
-                } else {
-                    StrataUsageChart(chart: chart, metric: metric)
+            // The rail fills the column under the logo, so the plot starts under the title.
+            HStack(alignment: .top, spacing: 4) {
+                rangeRail(shown: chart.range)
+                Group {
+                    if splits {
+                        QwenStackedAreaChart(chart: chart, metric: metric)
+                    } else {
+                        StrataUsageChart(chart: chart, metric: metric)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // The hovered interval is an index, so it must not outlive its chart.
+                .id(chart.buckets.count)
             }
-            .padding(.leading, 29)
             // Under the Qwen4 title, a plain total would read as Qwen4's own traffic, so an
             // export that cannot split it says the line covers every model.
             if !splits && metric != .cacheRate {
@@ -87,7 +102,43 @@ struct StrataUsageRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint("Opens recorded usage in History")
-        .help("6 hours in \(Int(chart.bucketDuration / 60))-minute intervals, ending \(chart.end.formatted(date: .abbreviated, time: .shortened))")
+        .help("\(chart.spokenSpan(metric.rawValue)), \(chart.end.formatted(date: .abbreviated, time: .omitted))")
+    }
+
+    /// A vertical segmented control: SwiftUI's own only runs across.
+    private func rangeRail(shown: StrataUsageRange) -> some View {
+        VStack(spacing: 0) {
+            ForEach(StrataUsageRange.allCases) { option in
+                let selected = option == shown
+                let available = report?.chart(for: option) != nil
+                Button { range = option } label: {
+                    Text(option.shortLabel)
+                        .font(.system(size: 9, weight: selected ? .semibold : .regular).monospacedDigit())
+                        .foregroundStyle(selected ? Theme.onSurface : Theme.onSurfaceVariant)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(Theme.segmentSelected)
+                                    .shadow(color: Color.black.opacity(0.2), radius: 0.75, y: 0.5)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!available)
+                .opacity(available ? 1 : 0.4)
+                .help(available ? "Last \(option.spoken)"
+                      : "Not in this export. Run frugalbar-strata-usage --install to add it.")
+                .accessibilityLabel("Last \(option.spoken)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(1)
+        .frame(width: 25, height: StrataChartLayout.height)
+        .background(Theme.segmentTrack, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Qwen4 usage time range")
     }
 
     private var metricPicker: some View {
@@ -162,7 +213,7 @@ struct StrataUsageRow: View {
         .accessibilityHint("Opens recorded usage in History")
     }
 
-    // The exporter runs once per chart interval. Allow one missed run before flagging its age.
+    // The exporter runs once per six-hour chart interval. Allow one missed run before flagging its age.
     // An exporter not yet reinstalled writes 15-minute intervals, or none, and runs that often at most.
     private var exportIsOld: Bool {
         report.map { Self.isExportOld($0, now: now) } ?? false

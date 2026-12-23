@@ -16,9 +16,18 @@ from pathlib import Path
 LABEL = "com.seankoji.frugalbar.strata-usage"
 SQL_NAME = "strata-usage.sql"
 # A route lists every deployment that served it, so the report grows with the
-# gateway's fallback chain (about 7 KB with 24 rows when measured). Keep in step
-# with StrataUsageReport.maximumBytes.
-MAX_REPORT_BYTES = 65_536
+# gateway's fallback chain (about 7 KB with 24 rows when measured). The four charts
+# add about 55 KB. Keep in step with StrataUsageReport.maximumBytes.
+MAX_REPORT_BYTES = 131_072
+# Interval count and length of each chart. Six hours is the report's `chart`; the
+# others are in `charts`. Keep in step with `ranges` in strata-usage.sql and
+# StrataUsageReport.Chart.ranges; tests compare all three.
+CHARTS = {
+    "hour": (30, timedelta(minutes=2)),
+    "sixHours": (72, timedelta(minutes=5)),
+    "day": (96, timedelta(minutes=15)),
+    "week": (168, timedelta(hours=1)),
+}
 SSH_TARGETS = (("nas", "/usr/local/bin/docker"), ("mint", "docker"))
 # Gateway routes the SQL reads. A route can be served by several deployments.
 # Keep in step with the `model_group IN` list in strata-usage.sql and
@@ -42,14 +51,18 @@ def positive_count(value):
     return type(value) is int and 0 < value <= 2**63 - 1
 
 
-def usable_chart(chart, window_start, window_end):
+def usable_chart(chart, name, window_start, window_end):
     if chart is None:
         return True
+    count, step = CHARTS[name]
     end = datetime.strptime(chart["end"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     buckets = chart["buckets"]
+    # Every chart ends at the newest complete five minutes, so the week's starts up to
+    # five minutes before the window's own seven days.
     period = timedelta(minutes=5)
     if not (timedelta(0) <= window_end - end < period and end.timestamp() % 300 == 0
-            and end - 72 * period >= window_start and isinstance(buckets, list) and len(buckets) == 72):
+            and end - count * step > window_start - period
+            and isinstance(buckets, list) and len(buckets) == count):
         return False
     for bucket in buckets:
         requests = bucket["requests"]
@@ -118,7 +131,11 @@ def usable_report(raw, now):
                     continue
                 if value is not None and not positive_count(value):
                     return False
-        return usable_chart(report.get("chart"), start, end)
+        charts = report.get("charts") or {}
+        if not isinstance(charts, dict) or not set(charts) <= set(CHARTS) - {"sixHours"}:
+            return False
+        return (usable_chart(report.get("chart"), "sixHours", start, end)
+                and all(usable_chart(chart, name, start, end) for name, chart in charts.items()))
     except (KeyError, TypeError, ValueError):
         return False
 

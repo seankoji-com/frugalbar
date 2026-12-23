@@ -5,11 +5,11 @@ import Testing
 struct StrataUsageReportTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    private func decode(_ rows: String, chart: String = "null") -> StrataUsageReport? {
+    private func decode(_ rows: String, chart: String = "null", charts: String = "null") -> StrataUsageReport? {
         StrataUsageReport.decode(Data("""
             {"version":1,"generatedAt":"2026-12-02T11:01:00Z",
              "windowStart":"2026-11-25T11:00:00Z","windowEnd":"2026-12-02T11:00:00Z",
-             "routes":[\(rows)],"chart":\(chart)}
+             "routes":[\(rows)],"chart":\(chart),"charts":\(charts)}
             """.utf8), now: now)
     }
 
@@ -54,6 +54,35 @@ struct StrataUsageReportTests {
         // The newest complete 5-minute interval ends less than 5 minutes before the window does.
         #expect(decode("", chart: chart(72, end: "2026-12-02T10:55:00Z")) == nil)
         #expect(decode("", chart: chart(72, end: "2026-12-02T10:57:00Z")) == nil)
+    }
+
+    @Test func eachRangeReadsOnlyItsOwnIntervalCount() throws {
+        let empty = #"{"requests":0,"tokens":0,"inputTokens":null,"cachedInputTokens":null}"#
+        func chart(_ count: Int) -> String {
+            #"{"end":"2026-12-02T11:00:00Z","buckets":["# + Array(repeating: empty, count: count).joined(separator: ",") + "]}"
+        }
+        func charts(hour: Int = 30, day: Int = 96, week: Int = 168) -> String {
+            #"{"hour":\#(chart(hour)),"day":\#(chart(day)),"week":\#(chart(week))}"#
+        }
+
+        let report = try #require(decode("", chart: chart(72), charts: charts()))
+        let intervals: [StrataUsageRange: TimeInterval] = [.hour: 120, .sixHours: 300, .day: 900, .week: 3_600]
+        for range in StrataUsageRange.allCases {
+            let decoded = try #require(report.chart(for: range))
+            #expect(decoded.range == range)
+            #expect(decoded.bucketDuration == intervals[range])
+            #expect(decoded.end.timeIntervalSince(decoded.start) == range.span)
+        }
+        // A chart under another range's name would be drawn against the wrong time axis.
+        #expect(decode("", chart: chart(72), charts: charts(hour: 72)) == nil)
+        #expect(decode("", chart: chart(72), charts: charts(day: 168)) == nil)
+        #expect(decode("", chart: chart(72), charts: charts(week: 96)) == nil)
+        #expect(decode("", chart: chart(30)) == nil)
+
+        // An export from before the other ranges has six hours and says nothing about the rest.
+        let older = try #require(decode("", chart: chart(72)))
+        #expect(older.chart(for: .sixHours) != nil)
+        #expect(older.chart(for: .hour) == nil && older.chart(for: .day) == nil && older.chart(for: .week) == nil)
     }
 
     @Test func routingSplitIsMeasuredNeverInferred() throws {
@@ -185,7 +214,7 @@ struct StrataUsageReportTests {
         // A large fallback chain still reads: well past the old 16 KB cap, inside the new one.
         let many = (0..<120).map { row("review-flash", "offload-deployment-\($0)-review-flash") }
         #expect(decode(many.joined(separator: ",")) != nil)
-        let tooMany = (0..<400).map { row("review-free", "offload-deployment-\($0)-" + String(repeating: "y", count: 200)) }
+        let tooMany = (0..<600).map { row("review-free", "offload-deployment-\($0)-" + String(repeating: "y", count: 200)) }
         #expect(decode(tooMany.joined(separator: ",")) == nil)
         #expect(decode(row("another-route", "strata-another-route")) == nil)
         #expect(!StrataUsageReport.isLocalDeployment("xstrata-review-flash"))
