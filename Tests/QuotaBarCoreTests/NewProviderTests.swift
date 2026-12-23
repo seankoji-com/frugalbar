@@ -1234,6 +1234,51 @@ struct OpenCodeGoProviderTests {
         #expect(snapshot.planName == nil)
     }
 
+    /// The accounts a manager is built from, renamed between polls.
+    private final class AccountBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: [OpenCodeGoWorkspace]
+        init(_ accounts: [OpenCodeGoWorkspace]) { stored = accounts }
+        var accounts: [OpenCodeGoWorkspace] {
+            get { lock.withLock { stored } }
+            set { lock.withLock { stored = newValue } }
+        }
+    }
+
+    @Test("each account is read with its own key, and a rename shows while the poll floor holds its reading")
+    func accountsUseTheirOwnKeys() async throws {
+        // Random ids, so the labels are never ones the app reads.
+        let accounts = [OpenCodeGoWorkspace(name: "Alpha"), OpenCodeGoWorkspace(name: "Beta")]
+        try OpenCodeGoWorkspaceStore.setCredential("key-alpha", for: accounts[0])
+        try OpenCodeGoWorkspaceStore.setCredential("key-beta", for: accounts[1])
+        defer { for account in accounts { try? OpenCodeGoWorkspaceStore.deleteCredential(for: account) } }
+        NewProviderStub.install(host: StubHost.opencode) { request in
+            let isBeta = request.value(forHTTPHeaderField: "Authorization") == "Bearer key-beta"
+            return NewProviderStub.Stubbed(
+                status: 200, body: Data("{\"usage\":{\"weekly\":{\"percent\":\(isBeta ? 75 : 25)}}}".utf8))
+        }
+        defer { NewProviderStub.remove(host: StubHost.opencode) }
+        let box = AccountBox(accounts)
+        let manager = QuotaManager(
+            cachePolicy: CachePolicy(cacheTTL: 0, backgroundRefreshInterval: 120, minPollInterval: 3600),
+            providerFactory: { box.accounts.map { OpenCodeGoProvider(workspace: $0) } })
+
+        await QuotaHTTP.$session.withValue(NewProviderStub.makeSession()) {
+            let first = await manager.forceRefresh()
+            #expect(first[accounts[0].instanceID]?.row2?.primaryFraction == 0.25)
+            #expect(first[accounts[1].instanceID]?.row2?.primaryFraction == 0.75)
+            let requests = NewProviderStub.requests(host: StubHost.opencode).count
+
+            box.accounts[0].name = "Renamed"
+            let second = await manager.forceRefresh()
+            // No new request: the name reached a reading the floor kept.
+            #expect(NewProviderStub.requests(host: StubHost.opencode).count == requests)
+            #expect(second[accounts[0].instanceID]?.displayName == "Renamed")
+            #expect(second[accounts[0].instanceID]?.row2?.primaryFraction == 0.25)
+            #expect(second[accounts[1].instanceID]?.displayName == "Beta")
+        }
+    }
+
     @Test("a fully rate-limited account renders blocked placeholders, not 'unsupported'")
     func fullyRateLimited() async throws {
         let body = #"""

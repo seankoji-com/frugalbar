@@ -43,7 +43,9 @@ public enum HistoryOverviewPresentation {
     /// A hidden provider is left out, as it is everywhere else: it is not
     /// polled, so a History entry for it would chart readings that stopped
     /// arriving the moment it was hidden. A disabled workspace is left out
-    /// for the same reason.
+    /// for the same reason, unless the OpenCode Console sign-in is in use: the
+    /// entries it replaced were switched off, not removed, and their recorded
+    /// readings stay chartable as an earlier connection.
     public static func subjects(
         order: [VendorIdentifier],
         hidden: Set<VendorIdentifier>,
@@ -97,15 +99,21 @@ public enum HistoryOverviewPresentation {
                 return [Subject(id: vendor.rawValue, vendor: vendor, name: vendor.displayName)]
             }
             let accountSubjects = goAccountSubjects(.openCode, settings: goAccounts)
-            return accountSubjects + workspaces.filter(\.isEnabled).map { workspace in
-                Subject(
+            let accountNames = Set(accountSubjects.map { $0.name.lowercased() })
+            let usesSignIn = goAccounts.usesAccount(.openCode)
+            return accountSubjects + workspaces.filter { $0.isEnabled || usesSignIn }.map { workspace in
+                // An account with its own key can share a name with a workspace
+                // the sign-in read before it moved out: say which is which.
+                let name = !workspace.isEnabled ? "\(workspace.name) · Earlier connection"
+                    : accountNames.contains(workspace.name.lowercased()) ? "\(workspace.name) · API key" : workspace.name
+                return Subject(
                     id: workspace.instanceID,
                     vendor: .opencode,
-                    name: accountSubjects.isEmpty ? workspace.name : "\(workspace.name) · Earlier connection",
+                    name: name,
                     keys: workspace.id == OpenCodeGoWorkspaceStore.legacyID
                         ? [workspace.instanceID, VendorIdentifier.opencode.rawValue]
                         : [workspace.instanceID],
-                    historicalOnly: goAccounts.usesAccount(.openCode)
+                    historicalOnly: !workspace.isEnabled
                 )
             }
         }

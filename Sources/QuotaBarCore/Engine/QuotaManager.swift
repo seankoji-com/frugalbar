@@ -717,9 +717,13 @@ public actor QuotaManager {
         }
         for (vendor, accounts) in await goSources {
             let position = allProviders.firstIndex { $0.vendorId == vendor } ?? allProviders.count
-            allProviders.removeAll { $0.vendorId == vendor }
+            // OpenCode Go accounts with their own key are separate
+            // subscriptions the Console sign-in cannot list, so they stay
+            // beside its workspaces. Entries an earlier version let the sign-in
+            // replace were switched off at launch (`retireSuperseded`).
+            allProviders.removeAll { $0.vendorId == vendor && !($0 is OpenCodeGoProvider) }
             allProviders.insert(contentsOf: accounts, at: min(position, allProviders.count))
-            let current = Set(accounts.map(\.instanceID))
+            let current = Set(allProviders.filter { $0.vendorId == vendor }.map(\.instanceID))
             for key in Array(cache.keys) where cache[key]?.snapshot.vendorId == vendor && !current.contains(key) {
                 cache[key] = nil
             }
@@ -785,6 +789,15 @@ public actor QuotaManager {
             guard let account = provider.account, let entry = cache[provider.instanceID] else { continue }
             var snapshot = entry.snapshot
             snapshot.antigravityAccount = account
+            cache[provider.instanceID] = CacheEntry(snapshot: snapshot, fetchedAt: entry.fetchedAt,
+                lastUserFetchAt: entry.lastUserFetchAt, vendorRetryAfter: entry.vendorRetryAfter)
+        }
+        // As for a Claude nickname: a renamed account shows its new name at
+        // once, even while the poll floor or an outage keeps its last reading.
+        for case let provider as OpenCodeGoProvider in providers {
+            guard let entry = cache[provider.instanceID] else { continue }
+            var snapshot = entry.snapshot
+            snapshot.displayName = provider.displayName
             cache[provider.instanceID] = CacheEntry(snapshot: snapshot, fetchedAt: entry.fetchedAt,
                 lastUserFetchAt: entry.lastUserFetchAt, vendorRetryAfter: entry.vendorRetryAfter)
         }

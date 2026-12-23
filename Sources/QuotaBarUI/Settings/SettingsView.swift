@@ -486,6 +486,8 @@ public struct SettingsView: View {
                 }
             }
         case .opencode:
+            OpenCodeGoAccountsSection(store: store, readsCredentials: readsCredentials,
+                                      verify: { await verify(.opencode, key: $0) })
             goAccountSection(.openCode)
         case .muse:
             musePortalSection
@@ -571,7 +573,11 @@ public struct SettingsView: View {
     }
 
     private func goAccountSection(_ service: GoWorkspaceAccount) -> some View {
-        Section("Account") {
+        Section(service == .openCode ? "Console sign-in" : "Account") {
+            if service == .openCode {
+                Text("Reads every workspace on one OpenCode account, beside the accounts above. If an account above uses a key from one of those workspaces, turn it off so it is not shown twice.")
+                    .font(.caption)
+            }
             HStack {
                 Button(goAccountSettings.isLinked(service) ? "Manage account" : "Connect account") { goAccount = service }
                 if goAccountSettings.isLinked(service) {
@@ -614,14 +620,25 @@ public struct SettingsView: View {
         disconnectingGoAccounts.insert(service)
         defer { disconnectingGoAccounts.remove(service) }
         var settings = GoWorkspaceAccountSettings.load()
+        let signedInRows = settings.seriesIDs(for: service)
         settings.disconnect(service)
         settings.save()
         goAccountSettings = settings
         goAccountChecks[service] = nil
         let session = GoWorkspaceAccountWebSession.session(for: service)
         session.resetConnection()
-        if settings.usesAccount(service) { await store?.forgetReadings(of: service.vendor) }
+        if settings.usesAccount(service) { await forgetSignIn(service, rows: signedInRows) }
         await session.clearSignIn()
+    }
+
+    /// OpenCode accounts with their own key are not part of the sign-in and
+    /// keep their readings. OpenDesign has no other source, and its legacy
+    /// rows have no workspace ID to name them by.
+    private func forgetSignIn(_ service: GoWorkspaceAccount, rows: Set<String>) async {
+        switch service {
+        case .openCode: await store?.forgetReadings(for: rows)
+        case .openDesign: await store?.forgetReadings(of: service.vendor)
+        }
     }
 
     private func refreshConnectedGoAccounts() {
@@ -630,7 +647,8 @@ public struct SettingsView: View {
         guard !services.isEmpty else { return }
         for service in services { GoWorkspaceAccountWebSession.session(for: service).resetConnection() }
         Task {
-            for service in services { await store?.forgetReadings(of: service.vendor) }
+            let settings = GoWorkspaceAccountSettings.load()
+            for service in services { await forgetSignIn(service, rows: settings.seriesIDs(for: service)) }
             await store?.applyProviderPreferences()
         }
     }
@@ -1436,7 +1454,7 @@ public struct SettingsView: View {
 
     /// Runs a blocking Keychain mutation off MainActor so an in-flight startup
     /// SecurityAgent prompt holding the vault lock never freezes Settings.
-    private static func runKeychainOffMainActor<T: Sendable>(
+    static func runKeychainOffMainActor<T: Sendable>(
         _ operation: @escaping @Sendable () throws -> T
     ) async throws -> T {
         try await Task.detached(priority: .userInitiated) {
@@ -1510,7 +1528,7 @@ public struct SettingsView: View {
 
 
     /// Turns an OSStatus into something a user can act on.
-    private static func keychainAdvice(for error: Error) -> String {
+    static func keychainAdvice(for error: Error) -> String {
         guard case let KeychainError.unknown(status) = error else {
             return "Could not save"
         }

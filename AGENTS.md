@@ -203,6 +203,16 @@ retirement, and retirement requires every verified route to agree: a second
 route that publishes an Argon group, refuses the credential or fails outright
 must not be hidden by the first route's merge verdict.
 
+**OpenCode Go keyed accounts are read beside the Console sign-in.** OpenCode
+stopped selling a Go subscription per workspace, so each new one is a separate
+OpenCode account the sign-in cannot list (owner, 23 Dec 2026).
+`/zen/go/v1/usage` answered 200 for such an account's key that day, while
+`/console/api/go/status` answered 403: a missing plan label there is normal.
+Entries an earlier version let the sign-in replace are switched off once, at launch
+(`OpenCodeGoWorkspaceStore.retireSuperseded`) with their keys and history kept,
+and connecting the sign-in later never stops a keyed account. A new subscription gets a new
+account; replacing a key continues the old account's series.
+
 **OpenDesign coding-plan usage requires a WebKit sign-in.** The inference key
 returned `401 unauthenticated` on 22 November 2026 AEDT. Keep the primary on
 WebKit's default data store so upgrades can reuse its sign-in. The secondary

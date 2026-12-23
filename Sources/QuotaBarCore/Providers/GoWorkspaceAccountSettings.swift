@@ -36,6 +36,13 @@ public struct GoWorkspaceAccountSettings: Codable, Equatable, Sendable {
         remembered[service] ?? []
     }
 
+    /// Every row the sign-in owns or has owned, and nothing else. OpenCode
+    /// accounts with their own key share its vendor, so connecting or
+    /// disconnecting the sign-in must name its rows, never clear the vendor.
+    public func seriesIDs(for service: GoWorkspaceAccount) -> Set<String> {
+        Set((workspaces(for: service) + knownWorkspaces(for: service)).map { service.seriesID(for: $0) })
+    }
+
     public func activeHistoryIDs(for service: GoWorkspaceAccount) -> Set<String> {
         Set(workspacesWithPlan(for: service).map { service.seriesID(for: $0) })
     }
@@ -57,21 +64,6 @@ public struct GoWorkspaceAccountSettings: Codable, Equatable, Sendable {
         }
 
         public static func read(snapshots: [QuotaSnapshot]) async -> Self {
-            let workspaces = OpenCodeGoWorkspaceStore.resolved()
-            let hasLegacy: Bool
-            if workspaces.contains(where: { $0.isEnabled && $0.id == OpenCodeGoWorkspaceStore.legacyID }) {
-                let saved = await CredentialStore.hasSavedCredentialAsync(for: .opencode)
-                let resolved = await CredentialStore.apiKeyAsync(for: .opencode) != nil
-                hasLegacy = saved == true || resolved
-            } else {
-                hasLegacy = false
-            }
-            let openCode = workspaces.filter { workspace in
-                guard workspace.isEnabled else { return false }
-                return workspace.id != OpenCodeGoWorkspaceStore.legacyID
-                    || hasLegacy
-                    || snapshots.contains { $0.id == workspace.instanceID && $0.status.unavailableReason != .notConfigured }
-            }
             let openDesign = OpenDesignConnections.load()
             let pinned = OpenDesignConnection.allCases.compactMap { openDesign.workspace(for: $0) }
             let primary = snapshots.first { snapshot in
@@ -79,7 +71,9 @@ public struct GoWorkspaceAccountSettings: Codable, Equatable, Sendable {
                     && snapshot.status.confidence == .measured && snapshot.staleReading == nil
                     && !pinned.contains(where: { $0.seriesID == snapshot.id })
             }?.id
-            return Self(openCodeCount: openCode.count,
+            // OpenCode accounts with their own key run beside the sign-in, so
+            // there is nothing for it to cover or replace.
+            return Self(openCodeCount: 0,
                         openDesignCount: OpenDesignConnection.allCases.count(where: openDesign.isConnected),
                         openDesignIDs: Set(pinned.map(\.workspaceId)),
                         openDesignPrimarySeries: openDesign.followsLegacyPrimary ? primary : nil,

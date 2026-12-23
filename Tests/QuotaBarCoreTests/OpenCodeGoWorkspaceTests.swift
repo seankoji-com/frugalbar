@@ -244,4 +244,14 @@ struct OpenCodeGoWorkspaceTests {
         #expect(OpenCodeGoWorkspaceStore.displayName(forInstanceKey: VendorIdentifier.opencode.rawValue) == nil)
         #expect(OpenCodeGoWorkspaceStore.displayName(forInstanceKey: "opencode-go:gone") == nil)
     }
+
+    @Test("accounts with their own key are nothing the Console sign-in has to cover")
+    func keyedAccountsAreNotALegacyRequirement() async {
+        clear()
+        defer { clear() }
+
+        OpenCodeGoWorkspaceStore.set([OpenCodeGoWorkspace(name: "alpha"), OpenCodeGoWorkspace(name: "beta")])
+        let requirements = await GoWorkspaceAccountSettings.LegacyRequirements.read(snapshots: [])
+        #expect(requirements.minimum(for: .openCode) == 0)
+    }
 }
