@@ -165,7 +165,11 @@ struct StrataUsageRow: View {
     // The exporter runs once per chart interval. Allow one missed run before flagging its age.
     // An exporter not yet reinstalled writes 15-minute intervals, or none, and runs that often at most.
     private var exportIsOld: Bool {
-        report.map { now.timeIntervalSince($0.generatedAt) >= 2 * ($0.chart?.bucketDuration ?? 900) } ?? false
+        report.map { Self.isExportOld($0, now: now) } ?? false
+    }
+
+    static func isExportOld(_ report: StrataUsageReport, now: Date) -> Bool {
+        now.timeIntervalSince(report.generatedAt) >= 2 * (report.chart?.bucketDuration ?? 900)
     }
 
     private var captionColor: Color {
