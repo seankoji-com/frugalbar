@@ -143,6 +143,42 @@ struct UXRenderTests {
              "routes":[],"chart":{"end":"2026-12-03T07:00:00Z","buckets":[\(buckets)]}}
             """.utf8)
         let now = Date(timeIntervalSince1970: 1_796_281_320)
+
+        // Every range, ending five minutes past the hour so the rules sit off the edges, with
+        // some intervals whose tokens were not all counted.
+        func rangeChart(_ count: Int, scale: Int) -> String {
+            let list = (0..<count).map { index in
+                let requests = activity[(index * 7 + index / 5) % activity.count]
+                guard index % 23 != 11 else {
+                    return #"{"requests":\#(requests),"localRequests":0,"tokens":null,"localTokens":null,"inputTokens":null,"cachedInputTokens":null}"#
+                }
+                let input = requests * scale
+                let local = max(1, requests / 4)
+                return #"{"requests":\#(requests),"localRequests":\#(local),"tokens":\#(input + requests * 10),"localTokens":\#((input + requests * 10) * local / requests),"inputTokens":\#(input),"cachedInputTokens":\#(input / 2)}"#
+            }
+            return #"{"end":"2026-12-03T07:05:00Z","buckets":["# + list.joined(separator: ",") + "]}"
+        }
+        let everyRange = Data("""
+            {"version":1,"generatedAt":"2026-12-03T07:06:00Z",
+             "windowStart":"2026-11-26T07:06:00Z","windowEnd":"2026-12-03T07:06:00Z",
+             "routes":[],"chart":\(rangeChart(72, scale: 300_000)),
+             "charts":{"hour":\(rangeChart(30, scale: 40_000)),"day":\(rangeChart(96, scale: 600_000)),"week":\(rangeChart(168, scale: 3_000_000))}}
+            """.utf8)
+        let ranges = try #require(StrataUsageReport.decode(everyRange, now: now.addingTimeInterval(300)))
+        for range in StrataUsageRange.allCases {
+            for light in [false, true] {
+                let name = "strata-range-\(range.id)\(light ? "-light" : "")"
+                try await save(StrataUsageRow(report: ranges, readFailed: false, now: now, initialRange: range)
+                    .frame(width: PopoverRootView.popoverWidth - 2 * Theme.edgeMargin),
+                               name: name, directory: directory, light: light)
+                let words = try renderedText(name, directory: directory)
+                for label in ["Qwen4", "DSF", "peak"] {
+                    #expect(words.contains { $0.contains(label) }, "\(words)")
+                }
+                // The footnote is gone (owner, 24 Dec 2026); the shading and tooltip remain.
+                #expect(!words.contains { $0.contains("Incomplete") || $0.contains("omit") }, "\(words)")
+            }
+        }
         let report = try #require(StrataUsageReport.decode(data, now: now))
         let chart = try #require(report.chart)
         // The card's real width in the popover, and a narrow one that has to stack.
@@ -152,7 +188,7 @@ struct UXRenderTests {
             try await save(StrataUsageRow(report: report, readFailed: false, now: now).frame(width: width),
                            name: name, directory: directory, light: true)
             let row = try renderedText(name, directory: directory)
-            for label in ["Qwen4", "Tokens", "Requests", "Cache rate", "Peak", "DSF"] {
+            for label in ["Qwen4", "Tokens", "Requests", "Cache rate", "peak", "DSF"] {
                 #expect(row.contains { $0.contains(label) })
             }
             #expect(!row.contains { $0.contains("Strata usage") })
@@ -161,7 +197,7 @@ struct UXRenderTests {
             let name = "strata-chart-row-\(metric.id)"
             try await save(StrataUsageRow(report: report, readFailed: false, now: now, initialMetric: metric)
                 .frame(width: 396), name: name, directory: directory, light: true)
-            #expect(try renderedText(name, directory: directory).contains { $0.contains("Peak") })
+            #expect(try renderedText(name, directory: directory).contains { $0.contains("peak") })
         }
         let exportURL = directory.appendingPathComponent("strata-chart-fixture.json")
         try data.write(to: exportURL)
@@ -173,7 +209,7 @@ struct UXRenderTests {
             try await save(PopoverRootView(store: store, availableHeightProvider: { 1_100 }),
                            name: name, directory: directory, light: light)
             let words = try renderedText(name, directory: directory)
-            for label in ["Subscriptions", "Wallet", "Qwen4", "Cache rate", "Peak"] {
+            for label in ["Subscriptions", "Wallet", "Qwen4", "Cache rate", "peak"] {
                 #expect(words.contains { $0.contains(label) })
             }
         }
@@ -185,7 +221,7 @@ struct UXRenderTests {
                 try await save(GlanceCard { QwenStackedAreaChart(chart: chart, metric: metric).padding(12) }
                     .frame(width: 396), name: name, directory: directory, light: light)
                 let words = try renderedText(name, directory: directory)
-                for label in ["Qwen4", "DSF", "Peak"] {
+                for label in ["Qwen4", "DSF", "peak"] {
                     #expect(words.contains { $0.contains(label) })
                 }
             }
@@ -193,7 +229,7 @@ struct UXRenderTests {
         let line = "strata-chart-\(StrataUsageMetric.cacheRate.id)"
         try await save(GlanceCard { StrataUsageChart(chart: chart, metric: .cacheRate).padding(12) }
             .frame(width: 396), name: line, directory: directory)
-        #expect(try renderedText(line, directory: directory).contains { $0.contains("Peak") })
+        #expect(try renderedText(line, directory: directory).contains { $0.contains("peak") })
 
         // An export from before the exporter split the traffic cannot say how it routed,
         // so the row keeps the plain totals instead of inventing a split.
@@ -207,7 +243,7 @@ struct UXRenderTests {
         try await save(StrataUsageRow(report: olderReport, readFailed: false, now: now).frame(width: 396),
                        name: "strata-chart-row-older", directory: directory, light: true)
         let olderWords = try renderedText("strata-chart-row-older", directory: directory)
-        #expect(olderWords.contains { $0.contains("Peak") })
+        #expect(olderWords.contains { $0.contains("peak") })
         // No legend share is invented, and the line says it covers every model.
         #expect(!olderWords.contains { $0.range(of: #"(DSF|Qwen4)\s*(—|\d)"#, options: .regularExpression) != nil })
         #expect(olderWords.contains { $0.contains("combined") })
@@ -230,16 +266,16 @@ struct UXRenderTests {
             try await save(GlanceCard { QwenStackedAreaChart(chart: loneChart, metric: .tokens).padding(12) }
                 .frame(width: 396), name: name, directory: directory, light: light)
             let words = try renderedText(name, directory: directory)
-            #expect(words.contains { $0.contains("Peak") })
+            #expect(words.contains { $0.contains("peak") })
             // 69 intervals were not fully counted, yet the counted ones still give a share
-            // (marked, with the reason in the tooltip) rather than a dash on both sides.
+            // (with the reason in the tooltip) rather than a dash on both sides.
             #expect(words.contains { $0.range(of: #"Qwen4\s*\d+%"#, options: .regularExpression) != nil }, "\(words)")
             #expect(words.contains { $0.contains("DSF") }, "\(words)")
             #expect(!words.contains { $0.range(of: #"(DSF|Qwen4)\s*—"#, options: .regularExpression) != nil }, "\(words)")
         }
-        // The marker and the wording are asserted on the legend itself, not on OCR of the image.
+        // The wording is asserted on the legend itself, not on OCR of the image.
         let loneLegend = QwenStackedAreaChart.legend(loneChart, metric: .tokens)
-        #expect(loneLegend.qwenShare == "28%*" && loneLegend.offloadShare == "72%*")
+        #expect(loneLegend.qwenShare == "28%" && loneLegend.offloadShare == "72%")
         #expect(loneLegend.help?.hasPrefix("69 intervals") == true)
     }
 

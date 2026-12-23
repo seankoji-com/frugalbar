@@ -618,6 +618,13 @@ evidence that has to match between runs.
 Subscriptions grid and its per-pool reset times (owner, 3 Dec 2026). Below it,
 in order: recorded Strata usage (the Qwen4 section) when available, then
 Wallet, then Reset News (owner, 15 Dec 2026: Qwen4 above Wallet).
+The Qwen4 card opens on 60 minutes, with 6h, 24h and 1wk in a vertical rail left
+of the plot (owner, 24 Dec 2026). Its time labels sit on round clock times (day
+names alone for the week), never on the chart's own edges. Peaks are read off
+their dotted lines and shares off the row underneath, which spans the card from
+the rail's left edge, so the two never share a list. Intervals left out for uncounted
+tokens are shaded and explained in the bar's tooltip and spoken label; the owner
+removed the footnote and asterisks as distracting, so do not add them back.
 Subscriptions expands one group at a time, drawn as one bordered card
 on a lighter surface holding the group's row and its accounts (owner, 2 Dec
 2026: the earlier tint was a grey too close to the popover's to read as a

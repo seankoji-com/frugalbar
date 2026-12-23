@@ -1,10 +1,26 @@
 # Recorded Strata usage
 
-The popover's Qwen4 card charts six hours of complete 5-minute intervals.
-Switch between tokens, requests and cache rate. The dotted line marks the peak
-for the selected metric. Cache rate is cached input tokens divided by total
-input tokens. An interval with missing token data or no cache-rate denominator
-leaves a gap.
+The popover's Qwen4 card opens on the last 60 minutes. The control on the left of
+the chart switches the range:
+
+| Range | Interval | Time labels |
+| --- | --- | --- |
+| 60m | 2 minutes | each half hour |
+| 6h | 5 minutes | each hour |
+| 24h | 15 minutes | every third hour |
+| 1wk | 1 hour | each day, at its midnight |
+
+Switch between tokens, requests and cache rate along the top. A dotted line marks
+the peak for the selected metric, and a second, purple one marks Qwen4's own peak
+on the tokens and requests charts. Each peak's figure sits level with its line.
+Cache rate is cached input tokens divided by total input tokens. An interval with
+missing token data or no cache-rate denominator leaves a gap. The week has no
+cache rate: reading cached tokens for seven days took about 22 seconds, against 8
+for one day, and the export runs every five minutes.
+
+An export written before the other ranges were added holds six hours only. The
+card then shows six hours and dims the other ranges until the exporter is
+reinstalled.
 
 Tokens and requests are stacked areas. The top edge is the total, and it is
 split into what Qwen4 served and what was offloaded, for example when a
@@ -13,19 +29,18 @@ deployment, whichever route requested it, plus the `local-flash-next`
 deployment. Any other deployment on the same routes counts as an offload. The
 chart and its legend label that side "DSF", but the export does not say which
 provider served it: it can be OpenCode Go, OpenDesign, CommandCode, OpenRouter
-or another fallback. The
-legend beside the chart gives each side's share of
-the six hours. The export records which deployment served each request, not why
+or another fallback. The bar under the chart gives each side's share of the
+range. The export records which deployment served each request, not why
 it was offloaded. An interval whose tokens were not all counted has no token
-split, so it leaves a gap in the chart. On the Tokens view the legend then takes
-each side's share over the intervals that were fully counted, marks it with an
-asterisk, and says in its tooltip and spoken label how many intervals were left
-out. A request with a missing or zero input counter, or a missing output
+split, so it leaves a gap in the chart. On the Tokens view the bar then takes
+each side's share over the intervals that were fully counted, and says in its
+tooltip and spoken label how many intervals were left out. One request that
+cannot be counted leaves out its whole interval, so a longer range can lose more
+of its span. A request with a missing or zero input counter, or a missing output
 counter, cannot be given a token figure. A zero output counter counts only when
 the provider usage record also reports zero output and a total equal to the
 input. Otherwise the log cannot tell an empty reply from a lost counter. On the
-stacked Tokens chart, a shaded band marks each interval left out, with a note of
-how many requests they hold.
+stacked Tokens chart, a shaded band marks each interval left out.
 The Requests view always splits, because
 every request counts. An export written before the split carries no figures, so
 the chart draws the plain total, labelled as combined, instead of guessing.
@@ -53,8 +68,9 @@ From a source checkout, the equivalent command is:
 
 When a release changes the exporter, rerun `frugalbar-strata-usage --install`
 after upgrading. Upgrade the app first: an app from before 5-minute intervals
-cannot read an export that has them. A newer app still charts the 15-minute
-export until the exporter is reinstalled. The popover shows the seven-day totals until the first chart
+cannot read an export that has them, and one from before the 60m, 24h and 1wk
+ranges can refuse an export that has them because the file is larger. A newer app
+still charts an older export until the exporter is reinstalled. The popover shows the seven-day totals until the first chart
 export arrives. The installer copies both files into FrugalBar's Application
 Support directory. The job runs at
 login and at minute 01 of each hour and every 5 minutes after it. If the Mac sleeps through

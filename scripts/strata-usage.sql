@@ -8,6 +8,13 @@ SELECT NOT pg_is_in_recovery() AS is_primary \gset
 WITH clock AS (
     SELECT date_trunc('second', CURRENT_TIMESTAMP) AS until_at,
            date_bin('5 minutes', CURRENT_TIMESTAMP, TIMESTAMPTZ '2000-01-01') AS chart_end
+), ranges (name, span, step) AS (
+    -- Every range ends at chart_end. Keep the names, steps and interval counts in step
+    -- with CHARTS in strata-usage-export.py and StrataUsageReport.Chart.ranges.
+    VALUES ('hour', INTERVAL '1 hour', INTERVAL '2 minutes'),
+           ('sixHours', INTERVAL '6 hours', INTERVAL '5 minutes'),
+           ('day', INTERVAL '24 hours', INTERVAL '15 minutes'),
+           ('week', INTERVAL '7 days', INTERVAL '1 hour')
 ), spend AS (
     SELECT model_group AS route, model_id AS deployment, "startTime" AT TIME ZONE 'UTC' AS started,
            prompt_tokens,
@@ -18,10 +25,14 @@ WITH clock AS (
                  AND metadata::jsonb #> '{usage_object,completion_tokens}' = '0'::jsonb
                  AND metadata::jsonb #> '{usage_object,total_tokens}' = to_jsonb(total_tokens)
                 THEN 0 END AS completion_tokens,
-           CASE WHEN "startTime" >= (chart_end - INTERVAL '6 hours') AT TIME ZONE 'UTC'
+           -- Reading metadata is most of this query's cost: seven days of it took about 22s
+           -- against 8s for one, every five minutes. So the week has no cache rate.
+           CASE WHEN "startTime" >= (chart_end - INTERVAL '24 hours') AT TIME ZONE 'UTC'
                 THEN metadata::jsonb #> '{usage_object,prompt_tokens_details,cached_tokens}' END AS cached
     FROM public."LiteLLM_SpendLogs" CROSS JOIN clock
-    WHERE "startTime" >= (until_at - interval '7 days') AT TIME ZONE 'UTC'
+    -- The week chart ends at chart_end, so it starts up to five minutes before the
+    -- routes' own seven days. `routes` leaves those minutes out.
+    WHERE "startTime" >= (chart_end - INTERVAL '7 days') AT TIME ZONE 'UTC'
       AND "startTime" < until_at AT TIME ZONE 'UTC'
       AND status = 'success'
       -- Every deployment on these routes is counted. `served_locally` below says
@@ -36,10 +47,11 @@ WITH clock AS (
                 THEN sum(prompt_tokens) END AS input_tokens,
            CASE WHEN count(completion_tokens) = count(*)
                 THEN sum(completion_tokens) END AS output_tokens
-    FROM spend
+    FROM spend CROSS JOIN clock
+    WHERE started >= until_at - INTERVAL '7 days'
     GROUP BY route, deployment
 ), chart_spend AS (
-    SELECT date_bin('5 minutes', started, chart_end) AS bucket,
+    SELECT name, date_bin(step, started, chart_end) AS bucket,
            prompt_tokens AS input_tokens,
            completion_tokens AS output_tokens,
            -- Qwen4 is every strata-* deployment, whichever route requested it, plus the
@@ -48,13 +60,14 @@ WITH clock AS (
            (left(deployment, 7) = 'strata-' OR deployment = 'local-flash-next') AS served_locally,
            -- The proxy's response-cache flag is a different metric. Only take
            -- an explicit prompt-cache count from the provider usage metadata.
-           CASE WHEN jsonb_typeof(cached) = 'number' AND cached::text ~ '^[0-9]{1,18}$'
+           -- The week leaves it out rather than draw its last day as the whole.
+           CASE WHEN name <> 'week' AND jsonb_typeof(cached) = 'number' AND cached::text ~ '^[0-9]{1,18}$'
                 THEN CASE WHEN cached::text::bigint <= prompt_tokens THEN cached::text::bigint END
            END AS cached_input_tokens
     FROM spend CROSS JOIN clock
-    WHERE started >= chart_end - INTERVAL '6 hours' AND started < chart_end
+    JOIN ranges ON started >= chart_end - span AND started < chart_end
 ), chart_buckets AS (
-    SELECT bucket, count(chart_spend.bucket) AS requests,
+    SELECT name, bucket, count(chart_spend.bucket) AS requests,
            count(chart_spend.bucket) FILTER (WHERE served_locally) AS local_requests,
            CASE WHEN count(chart_spend.bucket) = 0 THEN 0
                 WHEN count(input_tokens) = count(chart_spend.bucket)
@@ -73,11 +86,21 @@ WITH clock AS (
            CASE WHEN count(cached_input_tokens) = count(chart_spend.bucket) AND min(input_tokens) > 0
                  AND count(input_tokens) = count(chart_spend.bucket)
                 THEN sum(cached_input_tokens) END AS cached_input_tokens
-    FROM clock
-    CROSS JOIN LATERAL generate_series(chart_end - INTERVAL '6 hours', chart_end - INTERVAL '5 minutes',
-                                      INTERVAL '5 minutes') AS intervals(bucket)
-    LEFT JOIN chart_spend USING (bucket)
-    GROUP BY bucket
+    FROM clock CROSS JOIN ranges
+    CROSS JOIN LATERAL generate_series(chart_end - span, chart_end - step, step) AS intervals(bucket)
+    LEFT JOIN chart_spend USING (name, bucket)
+    GROUP BY name, bucket
+), charts AS (
+    SELECT name, json_build_object(
+        'end', to_char(chart_end, 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+        'buckets', json_agg(json_build_object(
+            'requests', requests, 'localRequests', local_requests, 'tokens', tokens,
+            'localTokens', local_tokens, 'inputTokens', input_tokens,
+            'cachedInputTokens', cached_input_tokens
+        ) ORDER BY bucket)
+    ) AS chart
+    FROM chart_buckets CROSS JOIN clock
+    GROUP BY name, chart_end
 )
 SELECT json_build_object(
     'version', 1,
@@ -88,14 +111,9 @@ SELECT json_build_object(
         'requested', route, 'servedBy', deployment, 'requests', requests,
         'inputTokens', input_tokens, 'outputTokens', output_tokens
     ) ORDER BY route) FROM routes), '[]'::json),
-    'chart', json_build_object(
-        'end', to_char(chart_end, 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
-        'buckets', (SELECT json_agg(json_build_object(
-            'requests', requests, 'localRequests', local_requests, 'tokens', tokens,
-            'localTokens', local_tokens, 'inputTokens', input_tokens,
-            'cachedInputTokens', cached_input_tokens
-        ) ORDER BY bucket) FROM chart_buckets)
-    )
+    -- Six hours keeps its own key, which is the only one an older app reads.
+    'chart', (SELECT chart FROM charts WHERE name = 'sixHours'),
+    'charts', (SELECT json_object_agg(name, chart) FROM charts WHERE name <> 'sixHours')
 )
 FROM clock;
 \endif

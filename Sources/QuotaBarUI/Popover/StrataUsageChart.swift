@@ -32,30 +32,211 @@ enum StrataUsageMetric: String, CaseIterable, Identifiable {
         if compact { return value.formatted(.number.notation(.compactName).precision(.fractionLength(0...1))) }
         return value.formatted(.number.precision(.fractionLength(0)))
     }
+
+    /// "35.9M peak", and "137M peak" from a hundred up: the decimal would push the label
+    /// past the card's right-hand column.
+    func peakLabel(_ value: Double) -> String {
+        guard self != .cacheRate else { return "\(format(value)) peak" }
+        var lead = value
+        while lead >= 1_000 { lead /= 1_000 }
+        let places = lead >= 100 ? 0...0 : 0...1
+        return "\(value.formatted(.number.notation(.compactName).precision(.fractionLength(places)))) peak"
+    }
 }
 
-extension StrataUsageReport.Chart {
-    /// Interval boundaries, counted from the chart's start, that fall on a local :00 or
-    /// :30. Which boundaries those are depends on where it ends, and on the zone for a quarter-hour offset.
-    func halfHourBoundaries(calendar: Calendar = .current) -> [Int] {
-        (1..<buckets.count).filter { index in
-            let boundary = start.addingTimeInterval(Double(index) * bucketDuration)
-            return calendar.component(.minute, from: boundary) % 30 == 0
+extension StrataUsageRange {
+    /// As drawn in the 25pt rail.
+    var shortLabel: String {
+        switch self {
+        case .hour: "60m"
+        case .sixHours: "6h"
+        case .day: "24h"
+        case .week: "1wk"
+        }
+    }
+
+    var spoken: String {
+        switch self {
+        case .hour: "60 minutes"
+        case .sixHours: "6 hours"
+        case .day: "24 hours"
+        case .week: "7 days"
         }
     }
 }
 
-/// Faint vertical rules at each half hour, behind the data. They share the time axis's
-/// boundaries, so a rule sits under the label that names its time.
-func drawHalfHourMarkers(in context: GraphicsContext, chart: StrataUsageReport.Chart, size: CGSize, base: CGFloat) {
-    let width = size.width / Double(chart.buckets.count)
-    var rules = Path()
-    for boundary in chart.halfHourBoundaries() {
-        let x = Double(boundary) * width
-        rules.move(to: CGPoint(x: x, y: 0))
-        rules.addLine(to: CGPoint(x: x, y: base))
+extension StrataUsageReport.Chart {
+    /// A faint rule at a round clock time, with the time's name when it earns a label.
+    struct TimeMark: Equatable {
+        /// Share of the chart's width, from its start.
+        let position: Double
+        let label: String?
     }
-    context.stroke(rules, with: .color(Theme.outlineVariant.opacity(0.5)), lineWidth: 0.5)
+
+    /// Rules and labels sit on the clock, not on the chart's own edges, which fall wherever
+    /// the export ended. They read the local time, so a zone at a quarter-hour offset moves
+    /// both. The edges themselves carry no rule.
+    func timeMarks(calendar: Calendar = .current, locale: Locale = .current) -> [TimeMark] {
+        let quarterHour: TimeInterval = 900
+        var marks: [TimeMark] = []
+        var time = Date(timeIntervalSince1970:
+            (start.timeIntervalSince1970 / quarterHour).rounded(.down) * quarterHour + quarterHour)
+        while time < end {
+            let hour = calendar.component(.hour, from: time)
+            let minute = calendar.component(.minute, from: time)
+            let (ruled, labelled) = switch range {
+            case .hour: (true, minute % 30 == 0)
+            case .sixHours: (minute % 30 == 0, minute == 0)
+            case .day: (hour % 3 == 0 && minute == 0, true)
+            case .week: (hour == 0 && minute == 0, true)
+            }
+            if ruled {
+                marks.append(TimeMark(
+                    position: time.timeIntervalSince(start) / range.span,
+                    label: labelled ? Self.markLabel(time, range: range, calendar: calendar, locale: locale) : nil
+                ))
+            }
+            time += quarterHour
+        }
+        return marks
+    }
+
+    /// "11:30pm", "12am", "23:30" where the locale has no am and pm, or "Fri". Seven days
+    /// never repeat a weekday, so the week needs no dates (owner, 24 Dec 2026).
+    private static func markLabel(_ time: Date, range: StrataUsageRange, calendar: Calendar, locale: Locale) -> String {
+        let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+        if range == .week { return time.formatted(style.weekday(.abbreviated)) }
+        let twelveHour = [.oneToTwelve, .zeroToEleven].contains(locale.hourCycle)
+        let onTheHour = calendar.component(.minute, from: time) == 0
+        let text = time.formatted(twelveHour && onTheHour ? style.hour() : style.hour().minute())
+        return text.filter { !$0.isWhitespace }.lowercased()
+    }
+
+    /// "11:30 pm–11:32 pm", with the day once the chart covers more than one.
+    func intervalText(_ index: Int) -> String {
+        let from = start.addingTimeInterval(Double(index) * bucketDuration)
+        let time = Date.FormatStyle(date: .omitted, time: .shortened)
+        let day = range.span >= StrataUsageRange.day.span ? "\(from.formatted(.dateTime.weekday(.abbreviated))) " : ""
+        return "\(day)\(from.formatted(time))–\(from.addingTimeInterval(bucketDuration).formatted(time))"
+    }
+
+    /// Opens the spoken summary: what is charted, over what.
+    func spokenSpan(_ subject: String) -> String {
+        let minutes = Int(bucketDuration / 60)
+        let interval = minutes == 60 ? "hourly" : "\(minutes)-minute"
+        return "\(subject), \(range.spoken) in \(interval) intervals ending \(end.formatted(date: .omitted, time: .shortened))"
+    }
+}
+
+/// The frame both Qwen4 charts share, so switching metric or range leaves the plot and rail in place.
+enum StrataChartLayout {
+    static let plotHeight: CGFloat = 57
+    static let axisSpacing: CGFloat = 3
+    static let axisHeight: CGFloat = 12
+    /// The range rail left of the plot, and the gap after it.
+    static let railWidth: CGFloat = 25
+    static let railGap: CGFloat = 4
+    /// Between the plot and the column beside it, which holds the peak figures.
+    static let sideGap: CGFloat = 4
+    static let sideWidth: CGFloat = 55
+    static var height: CGFloat { plotHeight + axisSpacing + axisHeight }
+
+    static func ordinate(_ value: Double, scale: Double, height: CGFloat = plotHeight) -> CGFloat {
+        height - 2 - (height - 5) * value / scale
+    }
+
+    /// Where each axis label is centred: under its own rule. One that would run off the
+    /// left edge or touch its neighbour is dropped; its rule stays. The right edge has the
+    /// empty foot of the side column to run into.
+    static func placedLabels(_ marks: [StrataUsageReport.Chart.TimeMark], width: CGFloat) -> [(text: String, x: CGFloat)] {
+        var placed: [(text: String, x: CGFloat)] = []
+        var lastEdge = -sideGap
+        for mark in marks {
+            guard let text = mark.label else { continue }
+            let half = CGFloat(text.count) * 2.6
+            let x = mark.position * width
+            guard x - half >= lastEdge else { continue }
+            placed.append((text, x))
+            lastEdge = x + half + 3
+        }
+        return placed
+    }
+
+    /// Dotted, at a peak. `phase` lets two peaks at one height alternate their dots
+    /// rather than hide each other.
+    static func strokePeak(at y: CGFloat, width: CGFloat, color: Color, phase: CGFloat = 0, in context: GraphicsContext) {
+        var line = Path()
+        line.move(to: CGPoint(x: 0, y: y))
+        line.addLine(to: CGPoint(x: width, y: y))
+        context.stroke(line, with: .color(color),
+                       style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [1, 4], dashPhase: phase))
+    }
+
+    static func strokeRules(_ marks: [StrataUsageReport.Chart.TimeMark], in context: GraphicsContext, width: CGFloat, base: CGFloat) {
+        var rules = Path()
+        for mark in marks {
+            rules.move(to: CGPoint(x: mark.position * width, y: 0))
+            rules.addLine(to: CGPoint(x: mark.position * width, y: base))
+        }
+        context.stroke(rules, with: .color(Theme.outlineVariant.opacity(0.5)), lineWidth: 0.5)
+    }
+}
+
+struct StrataTimeAxis: View {
+    let marks: [StrataUsageReport.Chart.TimeMark]
+    let width: CGFloat
+
+    var body: some View {
+        ZStack {
+            ForEach(StrataChartLayout.placedLabels(marks, width: width), id: \.x) { label in
+                Text(label.text)
+                    .fixedSize()
+                    .position(x: label.x, y: StrataChartLayout.axisHeight / 2)
+            }
+        }
+        .frame(width: width, height: StrataChartLayout.axisHeight)
+        .font(.system(size: 9).monospacedDigit())
+        .foregroundStyle(Theme.outline)
+    }
+}
+
+/// Peak figures in the side column, each level with its own dotted line.
+struct StrataPeakLabels: View {
+    struct Peak {
+        let text: String
+        /// Its line's height in the plot.
+        let y: CGFloat
+        var color: Color = Theme.onSurfaceVariant
+        var weight: Font.Weight = .regular
+    }
+
+    static let lineHeight: CGFloat = 11
+    let peaks: [Peak]
+
+    /// Highest first. Two peaks closer than a line of text push the lower label down.
+    static func offsets(_ heights: [CGFloat]) -> [CGFloat] {
+        var last = -CGFloat.infinity
+        return heights.map { y in
+            last = max(y, last + lineHeight)
+            return last - lineHeight / 2
+        }
+    }
+
+    var body: some View {
+        let offsets = Self.offsets(peaks.map(\.y))
+        ZStack(alignment: .topLeading) {
+            ForEach(peaks.indices, id: \.self) { index in
+                Text(peaks[index].text)
+                    .fontWeight(peaks[index].weight)
+                    .foregroundStyle(peaks[index].color)
+                    .fixedSize()
+                    .frame(height: Self.lineHeight)
+                    .offset(y: offsets[index])
+            }
+        }
+        .font(.system(size: 9).monospacedDigit())
+        .frame(width: StrataChartLayout.sideWidth, height: StrataChartLayout.plotHeight, alignment: .topLeading)
+    }
 }
 
 struct StrataUsageChart: View {
@@ -63,17 +244,14 @@ struct StrataUsageChart: View {
     let metric: StrataUsageMetric
     @State private var hoveredBucket: Int?
 
-    private let plotHeight: CGFloat = 57
-    private let axisHeight: CGFloat = 12
-    private let axisSpacing: CGFloat = 3
-    private let peakWidth: CGFloat = 59
-    private let timeStyle = Date.FormatStyle(date: .omitted, time: .shortened)
+    private let plotHeight = StrataChartLayout.plotHeight
 
     var body: some View {
         let values = chart.buckets.map(metric.value(in:))
         if let peak = values.compactMap({ $0 }).max() {
             let scale = metric == .cacheRate ? 1 : max(1, peak * 1.14)
-            HStack(alignment: .top, spacing: 4) {
+            let marks = chart.timeMarks()
+            HStack(alignment: .top, spacing: StrataChartLayout.sideGap) {
                 if metric == .cacheRate {
                     VStack(alignment: .trailing) {
                         Text("100%")
@@ -86,57 +264,40 @@ struct StrataUsageChart: View {
                 }
                 GeometryReader { geometry in
                     let width = geometry.size.width
-                    VStack(spacing: axisSpacing) {
-                        plot(values: values, peak: peak, scale: scale, width: width)
+                    VStack(spacing: StrataChartLayout.axisSpacing) {
+                        plot(values: values, peak: peak, scale: scale, width: width, marks: marks)
                             .frame(width: width, height: plotHeight)
-                        timeAxis(width: width)
+                        StrataTimeAxis(marks: marks, width: width)
                     }
                 }
-                .frame(height: plotHeight + axisSpacing + axisHeight)
-                Text("Peak \(metric.format(peak, compact: true))")
-                    .font(.system(size: 9).monospacedDigit())
-                    .foregroundStyle(Theme.onSurfaceVariant)
-                    .fixedSize()
-                    .frame(width: peakWidth, height: plotHeight, alignment: .leading)
-                    .offset(y: ordinate(peak, scale: scale, height: plotHeight) - plotHeight / 2)
+                .frame(height: StrataChartLayout.height)
+                StrataPeakLabels(peaks: [.init(text: metric.peakLabel(peak),
+                                               y: ordinate(peak, scale: scale, height: plotHeight))])
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(metric.rawValue), \(Int(chart.bucketDuration / 60))-minute intervals from \(chart.start.formatted(timeStyle)) to \(chart.end.formatted(timeStyle))")
+            .accessibilityLabel(chart.spokenSpan(metric.rawValue))
             .accessibilityValue("Peak \(metric.format(peak)). Latest interval \(intervalCaption(values.count - 1, value: values.last ?? nil))")
         } else {
-            Text(chart.buckets.allSatisfy { $0.requests == 0 }
-                 ? "No requests in these intervals"
-                 : "\(metric.rawValue) unavailable for these intervals")
+            Text(Self.emptyText(chart, metric: metric))
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.onSurfaceVariant)
                 .frame(height: plotHeight + 14, alignment: .center)
         }
     }
 
-    private func timeAxis(width: CGFloat) -> some View {
-        ZStack {
-            let count = chart.buckets.count
-            // Two 9pt time labels need about 67pt between thirds: a narrower plot keeps
-            // the first and last, and drops the two between them.
-            ForEach(width >= 200 ? [0, 1, 2, 3] : [0, 3], id: \.self) { index in
-                let boundary = index * count / 3
-                let label = Text(boundaryTime(boundary).formatted(timeStyle)).fixedSize()
-                if boundary == 0 || boundary == count {
-                    label.frame(width: width, alignment: boundary == 0 ? .leading : .trailing)
-                } else {
-                    label.position(x: Double(boundary) / Double(count) * width, y: axisHeight / 2)
-                }
-            }
-        }
-        .frame(width: width, height: axisHeight)
-        .font(.system(size: 9).monospacedDigit())
-        .foregroundStyle(Theme.outline)
+    /// Why there is nothing to draw. The exporter leaves cache rate out of the week because
+    /// reading seven days of it is slow, so that is not said as if the figures were lost.
+    static func emptyText(_ chart: StrataUsageReport.Chart, metric: StrataUsageMetric) -> String {
+        if chart.buckets.allSatisfy({ $0.requests == 0 }) { return "No requests in these intervals" }
+        if metric == .cacheRate && chart.range == .week { return "Cache rate covers up to 24 hours" }
+        return "\(metric.rawValue) unavailable for these intervals"
     }
 
-    private func plot(values: [Double?], peak: Double, scale: Double, width: CGFloat) -> some View {
+    private func plot(values: [Double?], peak: Double, scale: Double, width: CGFloat,
+                      marks: [StrataUsageReport.Chart.TimeMark]) -> some View {
         Canvas { context, size in
             let base = size.height - 2
-            drawHalfHourMarkers(in: context, chart: chart, size: size, base: base)
+            StrataChartLayout.strokeRules(marks, in: context, width: size.width, base: base)
             let groups = segments(values: values, scale: scale, size: size)
             for group in groups {
                 guard let first = group.first, let last = group.last else { continue }
@@ -154,9 +315,8 @@ struct StrataUsageChart: View {
                 }
             }
             context.stroke(horizontal(at: base, width: size.width), with: .color(Theme.outlineVariant), lineWidth: 0.6)
-            let peakY = ordinate(peak, scale: scale, height: size.height)
-            context.stroke(horizontal(at: peakY, width: size.width), with: .color(Theme.outline),
-                           style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [1, 4]))
+            StrataChartLayout.strokePeak(at: ordinate(peak, scale: scale, height: size.height), width: size.width,
+                                         color: Theme.outline, in: context)
 
             if let index = hoveredBucket, let value = values[index] {
                 let position = point(at: index, value: value, scale: scale, size: size)
@@ -207,7 +367,7 @@ struct StrataUsageChart: View {
     }
 
     private func ordinate(_ value: Double, scale: Double, height: CGFloat) -> CGFloat {
-        height - 2 - (height - 5) * value / scale
+        StrataChartLayout.ordinate(value, scale: scale, height: height)
     }
 
     private func horizontal(at y: CGFloat, width: CGFloat) -> Path {
@@ -222,13 +382,7 @@ struct StrataUsageChart: View {
         context.fill(Path(ellipseIn: dot), with: .color(metric.tint))
     }
 
-    private func boundaryTime(_ index: Int) -> Date {
-        chart.start.addingTimeInterval(Double(index) * chart.bucketDuration)
-    }
-
     private func intervalCaption(_ index: Int, value: Double?) -> String {
-        let start = boundaryTime(index)
-        let end = boundaryTime(index + 1)
         let unit = switch metric {
         case .tokens: " tokens"
         case .requests: value == 1 ? " request" : " requests"
@@ -236,6 +390,6 @@ struct StrataUsageChart: View {
         }
         let count = value.map { metric.format($0) + unit }
             ?? (chart.buckets[index].requests == 0 ? "No requests" : "Unavailable")
-        return "\(start.formatted(timeStyle))–\(end.formatted(timeStyle)) · \(count)"
+        return "\(chart.intervalText(index)) · \(count)"
     }
 }
