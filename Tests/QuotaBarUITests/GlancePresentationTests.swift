@@ -152,6 +152,67 @@ struct GlancePresentationTests {
         #expect(glance.ranking.first?.binding.bar.label == "WK")
     }
 
+    /// The pick was announced on its week alone ("35% WK used", in the normal
+    /// colour) with 3% of its 5H window left: hands-on testing, 28 Dec 2026.
+    @Test("a pick with a nearly spent 5H window leads with it, in amber, and keeps its rank")
+    func tightFiveHourIsSaid() throws {
+        func pool(_ fiveHourUsed: Double) -> QuotaSnapshot {
+            F.snapshot("tight", .claude, "Tight", [
+                F.bar("5H", fiveHourUsed, resetsInHours: 0.6, windowHours: 5),
+                F.bar("WK", 0.35, resetsInHours: 90, windowHours: 168)])
+        }
+        let other = F.snapshot("other", .opencode, "Other", [F.bar("WK", 0.75, resetsInHours: 100, windowHours: 168)])
+        let glance = GlancePresentation(snapshots: [pool(0.97), other], now: now)
+        #expect(glance.ranking.map(\.pool.id) == ["tight", "other"])
+        let pick = try #require(glance.ranking.first)
+        #expect(!pick.isCaveat)
+        #expect(pick.binding.bar.label == "WK")
+        #expect(glance.menuTitle.text == "Claude Code · 97% 5H used · 36m")
+        #expect(glance.menuTitle.tone == .caveat)
+        #expect(glance.menuTitle.spoken
+            == "Top pick Claude Code, but only 3% 5H left · resets in 36m. 65% WK left · resets in 4d")
+
+        // At the floor and above, the title is the ranked window's, as before.
+        let roomy = GlancePresentation(snapshots: [pool(0.80)], now: now)
+        #expect(roomy.menuTitle.text == "Claude Code · 35% WK used · 4d")
+        #expect(roomy.menuTitle.tone == .normal)
+
+        // Amber is never the only sign: the half-gauge glyph is drawn too.
+        let bar = MenuBarGlance.presentation(snapshots: [pool(0.97)], now: now)
+        #expect(bar.text == "◐ Claude Code · 97% 5H used · 36m")
+    }
+
+    @Test("a caveat pick with a tighter 5H window leads with it and still says it is weak")
+    func tightCaveatPick() {
+        let pool = F.snapshot("p", .claude, "Low", [
+            F.bar("5H", 0.95, resetsInHours: 2, windowHours: 5),
+            F.bar("WK", 0.88, resetsInHours: 100, windowHours: 168)])
+        let title = GlancePresentation(snapshots: [pool], now: now).menuTitle
+        #expect(title.text == "Claude Code · 95% 5H used · 2h")
+        #expect(title.spoken
+            == "Claude Code: only 5% 5H left · resets in 2h. Only 12% WK left · resets in 4d. Best available, not a strong pick")
+    }
+
+    @Test("a window whose length nobody published is never called the shorter one")
+    func undatedLengthIsNotShorter() {
+        let pool = F.snapshot("p", .openai, "OpenAI", [
+            F.bar("PLAN", 0.9, resetsInHours: 20, windowHours: nil),
+            F.bar("WK", 0.35, resetsInHours: 90, windowHours: 168)])
+        let title = GlancePresentation(snapshots: [pool], now: now).menuTitle
+        #expect(title.text == "Codex · 35% WK used · 4d")
+        #expect(title.tone == .normal)
+    }
+
+    @Test("a weak week stays the lead when it has less left than the 5H window")
+    func tighterWeekStillLeads() {
+        let pool = F.snapshot("p", .claude, "Low", [
+            F.bar("5H", 0.85, resetsInHours: 2, windowHours: 5),
+            F.bar("WK", 0.95, resetsInHours: 100, windowHours: 168)])
+        let title = GlancePresentation(snapshots: [pool], now: now).menuTitle
+        #expect(title.text == "Claude Code · 95% WK used · 4d")
+        #expect(title.tone == .caveat)
+    }
+
     @Test("a spent 5H window sends the pool to Back soon")
     func spentFiveHourGates() {
         let pool = F.snapshot("p", .claude, "Gated", [
@@ -197,6 +258,20 @@ struct GlancePresentationTests {
         let alone = GlancePresentation(snapshots: [kiro], now: now)
         #expect(alone.ranking.first?.isCaveat == true)
         #expect(alone.ranking.first?.reason.hasPrefix("on bonus") == true)
+
+        // 99.7% of the bonus used is not spent, so its reason never says 0%.
+        var sliver = kiro
+        sliver.row2 = F.bar("BN", 0.997, resetsInHours: 900, windowHours: nil, role: .bonus)
+        let last = GlancePresentation(snapshots: [sliver], now: now)
+        #expect(last.ranking.first?.reason == "on bonus · under 1% left")
+    }
+
+    @Test("a share left reads 0% only once the window is spent")
+    func leftShareText() {
+        #expect(GlancePresentation.leftPercentText(0.0005) == "0%")
+        #expect(GlancePresentation.leftPercentText(0.001) == "0%")
+        #expect(GlancePresentation.leftPercentText(0.003) == "under 1%")
+        #expect(GlancePresentation.leftPercentText(0.01) == "1%")
     }
 
     @Test("paid overage is never a pick, even when it is the only allowance open")

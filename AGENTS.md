@@ -779,7 +779,12 @@ its own inspector.
   still to run, on long windows (≥ 7 days, or WK/MO) only. Soonest-reset
   ranking was tried on real data and picked a nearly drained pool over a full
   one a day later. A long window under 20% left vetoes a pick; a 5H window sets
-  no floor and only gates when spent or blocked.
+  no floor and only gates when spent or blocked. A pick whose shorter window has
+  under 20% left, and less than the window it is ranked on, keeps its rank but
+  leads with that window (`Pool.tightShortWindow`): the menu-bar title turns
+  amber and prints "97% 5H used · 36m", the tooltip gives both windows, and the
+  widget's Story follows it, for a pinned pool that is not a pick too. Testing on 28 Dec 2026 found the title
+  recommending a pool minutes from its limit as a plain "35% WK used".
 - A pool is one `QuotaSnapshot`. It is spent when a plan window is spent or
   blocked, or the vendor blocked the account on its badge (OpenCode Go's
   `rate-limited`). A spent pool's badge uses the latest reset among its spent
@@ -796,7 +801,8 @@ its own inspector.
   balance-only vendors, developer limits. When nothing qualifies, the best
   usable pool is shown as a caveat pick in amber.
 - The menu-bar title's colour describes the pick: normal, amber for a caveat
-  pick, red only when no pool is usable, each with a glyph. "All spent" is
+  pick or one low on a shorter window, red only when no pool is
+  usable, each with a glyph. "All spent" is
   claimed only when every pool is confirmed spent; spent plus unreadable reads
   "None confirmed usable".
 - Bars show **% used** (`UsageBar`, owner, 24 Nov 2026): empty when nothing

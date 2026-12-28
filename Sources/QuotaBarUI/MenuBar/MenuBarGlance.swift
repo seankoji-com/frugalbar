@@ -4,8 +4,9 @@ import QuotaBarCore
 /// The menu-bar title for the glance design: the top Use-now pick.
 ///
 /// Its colour describes the pick, not global pressure: normal for a
-/// qualifying pick, amber for a best-available one, red only when no pool is
-/// usable (the owner's decision-6 option, 23 Nov 2026). Each tone also has a
+/// qualifying pick, amber for a best-available one or one low on a shorter
+/// window (`Pool.tightShortWindow`), red only when no pool is usable
+/// (the owner's decision-6 option, 23 Nov 2026). Each tone also has a
 /// non-colour channel: the pick's own logo, a half-gauge glyph for a weak
 /// pick, `nosign` when nothing is usable, a question mark when nothing could
 /// be confirmed.
