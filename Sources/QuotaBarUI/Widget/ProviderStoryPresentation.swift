@@ -46,8 +46,10 @@ struct ProviderStoryPresentation: Equatable, Sendable {
 
         let rank = glance.ranking.firstIndex { $0.pool.id == pool.id }
         let entry = glance.backSoon.first { $0.pool.id == pool.id }
-        // The window the story follows: the pick's binding window, else the
-        // spent window, else the pool's least-remaining long window.
+        // The window the story follows: the pick's window that runs out first
+        // (`Pick.leadWindow`, as the menu bar), else the spent window, else
+        // the pool's least-remaining long window, or a shorter one that is
+        // low beside it: the same rule, whether or not the pool is a pick.
         // A block the vendor dated is about one window: tell that window, or
         // the story would name a sibling's reset as the block's end. Each step
         // is typed separately: one chained expression here exceeded Xcode 16's
@@ -61,12 +63,13 @@ struct ProviderStoryPresentation: Equatable, Sendable {
             ? pool.windows.first(where: { $0.bar.label == datingLabel })
             : nil
         let rankedWindow: GlancePresentation.Window? = rank.map { index in
-            glance.ranking[index].binding
+            glance.ranking[index].leadWindow
         }
         let spentWindow: GlancePresentation.Window? = pool.windows.first(where: { $0.isSpent })
-        let longWindow: GlancePresentation.Window? = pool.windows
+        let leastLong: GlancePresentation.Window? = pool.windows
             .filter({ $0.isLong })
             .min(by: { lhs, rhs in (lhs.remaining ?? 2) < (rhs.remaining ?? 2) })
+        let longWindow: GlancePresentation.Window? = leastLong.flatMap { pool.tightShortWindow(beside: $0) } ?? leastLong
         let chosen: GlancePresentation.Window? = datedWindow
             ?? rankedWindow
             ?? spentWindow
@@ -76,9 +79,14 @@ struct ProviderStoryPresentation: Equatable, Sendable {
         heroRemaining = chosen.flatMap { !$0.isSpent && !$0.isExpired ? $0.remaining : nil }
         windowName = chosen.map { WindowColumn.column(forLabel: $0.bar.label)?.spokenName ?? $0.bar.label }
 
+        let isTight = rank.map { glance.ranking[$0].tightShortWindow != nil } ?? false
         switch (rank, entry, pool.state) {
         case (let r?, _, _) where glance.ranking[r].isCaveat:
             standing = "Best of what's left: nothing has 20% to spare"
+            tone = .caution
+        case (let r?, _, _) where isTight:
+            standing = (r == 0 ? "Your top pick" : "Ranked \(Self.ordinal(r + 1))")
+                + ", but its \(windowName ?? "shorter") window is low"
             tone = .caution
         case (0?, _, _):
             standing = "Your top pick right now"
@@ -125,7 +133,7 @@ struct ProviderStoryPresentation: Equatable, Sendable {
                                   tone: passed ? .unknown : .spent))
             } else if let left = other.remaining {
                 lines.append(Line(symbol: "square.stack",
-                    text: "The \(name) window \(passed ? "had" : "has") \(GlancePresentation.percent(left))% left\(reset).",
+                    text: "The \(name) window \(passed ? "had" : "has") \(GlancePresentation.leftPercentText(left)) left\(reset).",
                     tone: passed ? .unknown : .good))
             }
         }
@@ -170,7 +178,8 @@ struct ProviderStoryPresentation: Equatable, Sendable {
                               tone: .unknown))
             return lines
         }
-        let usedPct = Int((min(max(used, 0), 1) * 100).rounded())
+        // The one used-share formatter: never "100%" for a window that is not spent.
+        let usedPct = GlancePresentation.usedPercentSpoken(used)
         // A pool awaiting a reading (another of its windows has reset) gets no
         // pace or run-out: the inspector refuses both in that state, and the
         // Story's chart drops its projection there (`Burndown.current`), so the
@@ -180,7 +189,7 @@ struct ProviderStoryPresentation: Equatable, Sendable {
         if tellsProjection, let elapsed = bar.paceMarker, let length = bar.windowLength {
             let elapsedSpan = GlancePresentation.countdown(now.addingTimeInterval(elapsed * length), now: now)
             lines.append(Line(symbol: "chart.line.downtrend.xyaxis",
-                text: "You've used \(usedPct)% of the \(name) allowance in \(elapsedSpan); "
+                text: "You've used \(usedPct) of the \(name) allowance in \(elapsedSpan); "
                     + "\(Int((elapsed * 100).rounded()))% of the window has gone."))
             if let multiplier = bar.burnRateMultiplier {
                 if w.isAheadOfPace {
@@ -195,7 +204,7 @@ struct ProviderStoryPresentation: Equatable, Sendable {
             }
         } else {
             lines.append(Line(symbol: "chart.line.downtrend.xyaxis",
-                text: "You've used \(usedPct)% of the \(name) allowance."))
+                text: "You've used \(usedPct) of the \(name) allowance."))
         }
         if tellsProjection,
            let runOut = InspectorRunOut.compute(for: bar, in: pool.snapshot, readings: readings, now: now) {

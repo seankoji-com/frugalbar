@@ -131,7 +131,9 @@ struct ProviderStoryView: View {
             if let remaining = story.heroRemaining {
                 VStack(alignment: .trailing, spacing: 0) {
                     HStack(alignment: .firstTextBaseline, spacing: 1) {
-                        Text("\(GlancePresentation.percent(remaining))")
+                        // The header has room for "<1", not "under 1".
+                        Text(GlancePresentation.leftPercentText(remaining) == "under 1%"
+                             ? "<1" : "\(GlancePresentation.percent(remaining))")
                             .font(.system(size: 34, weight: .bold).monospacedDigit())
                         Text("%").font(.system(size: 15, weight: .bold))
                     }

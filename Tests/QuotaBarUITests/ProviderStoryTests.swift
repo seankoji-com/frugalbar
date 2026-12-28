@@ -33,6 +33,58 @@ struct ProviderStoryTests {
         #expect(s.lines.contains { $0.text.hasPrefix("The 5-hour window has 99% left") })
     }
 
+    /// The widget drew a green "65% weekly left" and "Your top pick right now"
+    /// over a 5H window with 3% left (hands-on testing, 28 Dec 2026).
+    @Test("a pick with a nearly spent 5H window tells that window first, in amber")
+    func tightFiveHour() throws {
+        typealias F = GlanceFixtures
+        let tight = F.snapshot("tight", .openai, "OpenAI", [
+            F.bar("5H", 0.97, resetsInHours: 0.6, windowHours: 5),
+            F.bar("WK", 0.35, resetsInHours: 90, windowHours: 168)])
+        let g = GlancePresentation(snapshots: [tight], now: now)
+        let s = ProviderStoryPresentation(pool: try #require(g.pools.first), glance: g, readings: nil, now: now)
+        #expect(s.standing == "Your top pick, but its 5-hour window is low")
+        #expect(s.tone == .caution)
+        #expect(s.windowName == "5-hour")
+        let left = try #require(s.heroRemaining)
+        #expect(GlancePresentation.percent(left) == 3)
+        #expect(s.lines.contains { $0.text.hasPrefix("It resets in 36m (") })
+        #expect(s.lines.contains { $0.text == "The weekly window has 65% left, resets in 4d." })
+    }
+
+    @Test("a pool leads with its nearly spent 5H window whatever other pools exist")
+    func tightFiveHourWhenPinned() throws {
+        typealias F = GlanceFixtures
+        func pool(_ id: String, fiveHour: Double, week: Double) -> QuotaSnapshot {
+            F.snapshot(id, .opencode, id, [
+                F.bar("5H", fiveHour, resetsInHours: 0.6, windowHours: 5),
+                F.bar("WK", week, resetsInHours: 90, windowHours: 168)])
+        }
+        func story(_ id: String, _ snapshots: [QuotaSnapshot]) throws -> ProviderStoryPresentation {
+            let g = GlancePresentation(snapshots: snapshots, now: now)
+            return ProviderStoryPresentation(pool: try #require(g.pools.first { $0.id == id }), glance: g,
+                                             readings: nil, now: now)
+        }
+        // Below the 20% weekly floor beside a better pool: not a pick at all.
+        let unranked = try story("weak", [pool("weak", fiveHour: 0.97, week: 0.85), pool("best", fiveHour: 0.1, week: 0.4)])
+        #expect(unranked.standing == "Usable, below the 20% floor")
+        #expect(unranked.windowName == "5-hour")
+        // Second among the picks.
+        let second = try story("second", [pool("second", fiveHour: 0.9, week: 0.6), pool("best", fiveHour: 0.1, week: 0.4)])
+        #expect(second.standing == "Ranked 2nd, but its 5-hour window is low")
+        // 99.7% used is not spent, so no line may say 100%.
+        let sliver = try story("best", [pool("best", fiveHour: 0.997, week: 0.4)])
+        #expect(sliver.lines.contains { $0.text.hasPrefix("You've used 99% of the 5-hour allowance") })
+        // Nor may the share left read as 0%.
+        let title = GlancePresentation(snapshots: [pool("best", fiveHour: 0.997, week: 0.4)], now: now).menuTitle
+        #expect(title.spoken.contains("only under 1% 5H left"))
+        #expect(GlancePresentation.leftPercentText(0) == "0%")
+        // A caveat pick keeps its own standing and still leads with the 5 hours.
+        let caveat = try story("low", [pool("low", fiveHour: 0.95, week: 0.88)])
+        #expect(caveat.standing == "Best of what's left: nothing has 20% to spare")
+        #expect(caveat.windowName == "5-hour")
+    }
+
     @Test("a blocked pool's story says when it comes back and draws no figure")
     func blocked() throws {
         let s = try story("Delta")

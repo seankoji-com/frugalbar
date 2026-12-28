@@ -15,7 +15,8 @@ public struct GlancePresentation: Equatable, Sendable {
     // MARK: Rules (named once; the tests read these)
 
     /// A pick must have at least this share left in every long window. A 5H
-    /// window applies no floor: it only intervenes when spent or blocked.
+    /// window applies no floor: it only gates when spent or blocked, and a low
+    /// one changes what the pick leads with, not its rank (`tightShortWindow`).
     public static let qualifyingFloor = 0.20
     /// A window this long or longer is a long window: one whose unused headroom
     /// is lost at its reset, so it drives use-it-or-lose-it ranking.
@@ -108,6 +109,27 @@ public struct GlancePresentation: Equatable, Sendable {
 
         /// Its figures describe now (`freshness == .current`).
         public var isCurrent: Bool { freshness == .current }
+
+        /// A shorter plan window that is low (under `qualifyingFloor` left)
+        /// and has less left than `long`, so it is the one to lead with. A
+        /// pool with 65% of its week and 3% of its 5 hours left was announced
+        /// as a plain "35% WK used" and would have stopped within minutes.
+        ///
+        /// It never ranks or gates: a 5H window sets no floor. It is a fact
+        /// about the pool, so a pool leads with the same window whether or not
+        /// it is a pick. A window whose length nobody published is not called
+        /// shorter.
+        public func tightShortWindow(beside long: Window) -> Window? {
+            guard state == .usable, isCurrent, long.isLong, let longLeft = long.remaining else { return nil }
+            return windows
+                .filter { window in
+                    guard !window.isLong, !window.isSpent, let left = window.remaining,
+                          window.bar.windowLength != nil || window.bar.label.uppercased() == "5H" else { return false }
+                    // 1 - 0.80 is a hair under 0.20: exactly the floor is not under it.
+                    return left + 1e-9 < GlancePresentation.qualifyingFloor && left < longLeft
+                }
+                .min { $0.remaining! < $1.remaining! }
+        }
     }
 
     public struct Pick: Equatable, Sendable {
@@ -119,6 +141,13 @@ public struct GlancePresentation: Equatable, Sendable {
         /// Not a qualifying pick: the best of what is left (decision 11).
         public let isCaveat: Bool
         public let score: Double?
+
+        /// The shorter window to lead with, if one is nearly spent
+        /// (`Pool.tightShortWindow`). It never changes the ranking.
+        public var tightShortWindow: Window? { pool.tightShortWindow(beside: binding) }
+
+        /// The window that runs out first, so the one a glance must lead with.
+        public var leadWindow: Window { tightShortWindow ?? binding }
     }
 
     public struct ReturnEntry: Equatable, Sendable {
@@ -404,7 +433,7 @@ public struct GlancePresentation: Equatable, Sendable {
                   let bar = bonus.snapshot.quotaBars.first(where: { Self.isOpenBonus($0, now: now) }) else { return nil }
             let w = window(for: bar, now: now)
             return Pick(pool: bonus, binding: w,
-                        reason: w.remaining.map { "on bonus · \(percent($0))% left" } ?? "on bonus",
+                        reason: w.remaining.map { "on bonus · \(leftPercentText($0)) left" } ?? "on bonus",
                         isCaveat: true, score: nil)
         }
         // The reset is part of the reason, as for a qualifying pick: the title
@@ -415,13 +444,13 @@ public struct GlancePresentation: Equatable, Sendable {
         } ?? ""
         let text = pool.state == .onBonus
             ? "on bonus"
-            : "only \(percent(binding.remaining!))% \(binding.bar.label) left\(resetClause)"
+            : "only \(leftPercentText(binding.remaining!)) \(binding.bar.label) left\(resetClause)"
         return Pick(pool: pool, binding: binding, reason: text, isCaveat: true, score: binding.headroomAtRisk)
     }
 
     static func reason(_ window: Window, now: Date) -> String {
         // Never a "0% left" for a window that published no figure.
-        let left = window.remaining.map { "\(percent($0))% \(window.bar.label) left" }
+        let left = window.remaining.map { "\(leftPercentText($0)) \(window.bar.label) left" }
             ?? "\(window.bar.label) not measured"
         guard let reset = window.bar.resetsAt else { return "\(left) · reset not published" }
         let when = countdown(reset, now: now)
@@ -431,6 +460,13 @@ public struct GlancePresentation: Equatable, Sendable {
     /// Floored, so a figure never overstates headroom (99.8% left reads 99%).
     static func percent(_ remaining: Double) -> Int {
         Int((min(max(remaining, 0), 1) * 100 + 1e-9).rounded(.down))
+    }
+
+    /// `percent` in text. A sliver under 1% that is not spent says so: "0%
+    /// left" would read as spent beside a "99% used" bar.
+    static func leftPercentText(_ remaining: Double) -> String {
+        let whole = percent(remaining)
+        return whole == 0 && 1 - remaining < QuotaSnapshot.exhaustionThreshold ? "under 1%" : "\(whole)%"
     }
 
     /// A used share as every "% used" figure prints it: the Subscriptions
@@ -561,16 +597,29 @@ public struct GlancePresentation: Equatable, Sendable {
             // rounded as they round, so the title and the pick's cell agree.
             // The spoken label keeps the reason's "% left", which names its
             // direction.
-            let used = pick.binding.used.map { "\(usedPercentText($0)) \(pick.binding.bar.label) used" }
-            let reset = pick.binding.bar.resetsAt.map { countdown($0, now: now) }
+            // The window that stops the pick first, so a nearly spent 5H
+            // window is never hidden behind a comfortable week.
+            let lead = pick.leadWindow
+            let used = lead.used.map { "\(usedPercentText($0)) \(lead.bar.label) used" }
+            let reset = lead.bar.resetsAt.map { countdown($0, now: now) }
             // A bonus pick says so: starting a job there spends a bonus
             // allowance that expires, not a plan that resets.
             let onBonus = pick.binding.bar.allowanceRole == .bonus ? "on bonus" : nil
             let text = ([who] + [onBonus, used, reset].compactMap { $0 }).joined(separator: " · ")
-            let spoken = "Use \(spokenName(pick.pool)): \(pick.reason)"
-                + (pick.isCaveat ? ". Best available, not a strong pick" : "")
+            // Never "Use X: only 3% left", which testers read as advice and a
+            // warning against it in one breath.
+            let name = spokenName(pick.pool)
+            let advice: String
+            if let tight = pick.tightShortWindow {
+                let opening = pick.isCaveat ? "\(name): only" : "Top pick \(name), but only"
+                let ranked = String(pick.reason.prefix(1)).uppercased() + String(pick.reason.dropFirst())
+                advice = "\(opening) \(reason(tight, now: now)). \(ranked)"
+            } else {
+                advice = "Use \(name): \(pick.reason)"
+            }
+            let spoken = advice + (pick.isCaveat ? ". Best available, not a strong pick" : "")
             return MenuTitle(vendor: pick.pool.snapshot.vendorId, text: text,
-                             tone: pick.isCaveat ? .caveat : .normal, spoken: spoken)
+                             tone: pick.isCaveat || pick.tightShortWindow != nil ? .caveat : .normal, spoken: spoken)
         }
         let next = soonestReturn(backSoon, now: now).flatMap { $0.pool.returnsAt }.map { countdown($0, now: now) }
         // A published reset that has passed with no reading since: the return
